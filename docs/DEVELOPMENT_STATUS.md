@@ -7,8 +7,9 @@ Last updated: 2026-12-15
 ### R78 集成基线（商人维修服务与 Fusion HUD Provider）
 
 - 当前发布序列到 R78，本地基线标签为 `csf-2.0-r78-provider-baseline`。此前的 R61 标签是源码检查点误标，已改正。
-- R61 源码包含 NPC 商人维修资格、技能、服务范围、基础报价和可选声望价格修正。`Repair/VendorServices.json` 与 `Repair/VendorSocial.json` 保存 CSF 专属规则，报价通过 Fusion Framework 服务价格 API 汇总。
+- CSF 源码包含 NPC 商人维修资格、技能、服务范围、基础报价和可选声望价格修正。`Repair/VendorServices.json` 与 `Repair/VendorSocial.json` 保存 CSF 专属规则，报价通过 Fusion Framework 服务价格 API 汇总。
 - R74–R78 增量包完成商人菜单切换、OG 修复、维修图标颜色和 Provider 接入。R78 包含 `ConditionSystemFramework.dll` 与 `FusionHUD.dll`。CSF DLL SHA-256 为 `186FC793CA02BF976518D2D8F34DD09732E685880834CE7CA62687904B592523`，与当前 `build/windows/x64/releasedbg` 产物一致。
+- `build/R78.log` 记录构建通过，但其中的源码提交 `55a0e7b975fa1a9f6639dba690c7f5e3f118bba9` 不在当前 CSF Git 对象库中。包内 DLL 与构建产物的身份已核对，精确源码提交仍需追溯。
 - Fusion Framework 与 Fusion HUD 的通用扩展已分别提交上游审阅。PR 状态和精确提交见 [Fusion 上游投稿状态](FUSION-UPSTREAM-PR-STATUS.md)。
 - Owner 已确认修理服务、声望报价、菜单切换及维修图标显示符合预期。R78 增量包生成后未重跑完整构建或测试矩阵。
 - 后续开发从 R78 集成状态继续；CSF、Fusion Framework 和 Fusion HUD 保持各自仓库边界。
