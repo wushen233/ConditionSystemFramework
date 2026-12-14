@@ -42,9 +42,9 @@
   &quot;DamageFormula&quot;: {
     &quot;enabled&quot;: true,
     &quot;baseHardness&quot;: 1.0,
-    &quot;glanceThreshold&quot;: 0.3,
+    &quot;glanceThreshold&quot;: 0.7,
     &quot;glanceMultiplier&quot;: 0.1,
-    &quot;scratchThreshold&quot;: 0.7,
+    &quot;scratchThreshold&quot;: 0.3,
     &quot;scratchMultiplier&quot;: 0.4,
     &quot;durabilityDamageConstant&quot;: 0.15
   }
@@ -57,8 +57,8 @@
 <p>It then selects a wear phase:</p>
 <p>| Condition | Phase | Multiplier |
 |---|---|---|
-| <code>blockPercentage &gt;= glanceThreshold</code>, or &gt;= 0.90 | Perfect defense / armor absorbs the impact | <code>glanceMultiplier</code> |
-| <code>blockPercentage &lt;= scratchThreshold</code>, or &lt;= 0.20 | Armor is penetrated / provides little interception | <code>scratchMultiplier</code> |
+| <code>blockPercentage &gt;= glanceThreshold</code> | Perfect defense / armor absorbs the impact | <code>glanceMultiplier</code> |
+| <code>blockPercentage &lt;= scratchThreshold</code> | Armor is penetrated / provides little interception | <code>scratchMultiplier</code> |
 | Otherwise | Normal interception | <code>1.0</code> |</p>
 <p>With hit data, the base durability loss is:</p>
 <pre><code class="language-text">totalResisted
@@ -87,7 +87,8 @@ durabilityCost = (totalImpact / hardness)
 | <code>scratchThreshold</code> | Threshold for the penetration/low-interception phase |
 | <code>scratchMultiplier</code> | Multiplier for the penetration phase |
 | <code>durabilityDamageConstant</code> | Global damage-to-durability constant |</p>
-<p>Thresholds are ratios, normally between <code>0.0</code> and <code>1.0</code>; do not write them as percentages such as <code>30</code> or <code>70</code>.</p>
+<p>Thresholds are ratios, normally between <code>0.0</code> and <code>1.0</code>; do not write them as percentages such as <code>30</code> or <code>70</code>. <code>scratchThreshold</code> must be lower than <code>glanceThreshold</code>; the loader clamps and normalizes invalid or reversed values to keep the normal-interception band reachable.</p>
+<p>When multiple JSON files define <code>DamageFormula</code>, the loader applies them in ascending filename order. Each file overlays only fields it explicitly contains, so a later file can override one value without resetting the others. Invalid files are skipped atomically and reported in the log.</p>
 <h2><code>ratingMultipliers</code> Status</h2>
 <p>The current <code>01_DamageFormula.json</code> also contains <code>ratingMultipliers</code> and damage-type notes. The current <code>ProfileManager.cpp</code> loader does not read that object, and <code>DamageFormulaConfig</code> has no corresponding field. Editing <code>ratingMultipliers</code> therefore has no runtime effect at present.</p>
 <p>It remains in the example as a historical design trace, not as an active configuration feature. Enabling damage-type-specific hardness multipliers would require changes to the C++ structure, loader, calculation path and documentation.</p>
@@ -98,6 +99,7 @@ durabilityCost = (totalImpact / hardness)
 <li><code>bArmorConditionAffectsResistance</code> controls whether current armor condition affects game resistance.</li>
 <li><code>fArmorWearMultiplier</code> is the final total armor-wear multiplier.</li>
 </ul>
+<p>DamageFormula JSON is the authoritative installation configuration and is no longer stored in co-saves. Legacy <code>DMGF</code> records written by older versions are consumed and ignored, so existing saves use the currently installed JSON formula after an update.</p>
 
   </main>
   <footer>Offline documentation. The Markdown source remains available in the <code>markdown</code> directory.</footer>

@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "ClassificationManager.h"
 #include "ClassificationInstanceState.h"
+#include "ProviderStrength.h"
 #include "ArmorConceptRegistry.h"
 #include "ProfileManager.h"
 
@@ -78,6 +79,18 @@ namespace ConditionSystem::Classification
             bool coexisting{ false };
         };
 
+        struct GroupPolicyRegistration
+        {
+            GroupPolicy policy;
+            ProviderStrength strength;
+        };
+
+        struct UnknownRolePriority
+        {
+            int value{ 0 };
+            ProviderStrength strength;
+        };
+
         struct ClassificationListMembers
         {
             std::unordered_set<std::uint32_t> keywords;
@@ -109,15 +122,37 @@ namespace ConditionSystem::Classification
         {
             std::string name;
             std::unordered_map<std::string, int> priorities;
+            ProviderStrength strength;
         };
 
         std::shared_mutex g_mutex;
         std::vector<CategoryRule> g_rules;
-        std::unordered_map<std::string, GroupPolicy> g_groupPolicies;
+        std::unordered_map<std::string, GroupPolicyRegistration> g_groupPolicies;
+        std::size_t g_resolvedLists = 0;
+        std::size_t g_failedLists = 0;
         std::vector<WeaponSource> g_weaponSources;
         std::unordered_map<std::uint32_t, WeaponRole> g_weaponRoles;
-        std::unordered_map<std::string, int> g_unknownRolePriorities;
+        std::unordered_map<std::string, UnknownRolePriority> g_unknownRolePriorities;
         ProviderOrderMode g_providerOrderMode{ ProviderOrderMode::JsonPriorityFirst };
+
+        bool IsJsonPriorityFirst()
+        {
+            return g_providerOrderMode == ProviderOrderMode::JsonPriorityFirst;
+        }
+
+        void RegisterGroupPolicy(const std::string& group, GroupPolicy policy, ProviderStrength strength)
+        {
+            const auto it = g_groupPolicies.find(group);
+            if (it == g_groupPolicies.end() ||
+                CompareProviderStrength(strength, it->second.strength, IsJsonPriorityFirst()) > 0) {
+                g_groupPolicies[group] = { policy, std::move(strength) };
+            } else if (it->second.policy.coexisting != policy.coexisting ||
+                it->second.policy.unresolvedTieIsUnknown != policy.unresolvedTieIsUnknown ||
+                it->second.policy.resolutionPriorityBeforeSource != policy.resolutionPriorityBeforeSource) {
+                REX::WARN("[Classification] Conflicting policy for group '{}'; keeping provider '{}'.",
+                    group, it->second.strength.providerFile);
+            }
+        }
 
         struct ResultCacheKey
         {
@@ -317,6 +352,8 @@ namespace ConditionSystem::Classification
             const auto runtimeID = ParseFormID(std::string(a_listID));
             auto* form = runtimeID ? RE::TESForm::GetFormByID(runtimeID) : nullptr;
             auto* list = form ? form->As<RE::BGSListForm>() : nullptr;
+            if (list) ++g_resolvedLists;
+            else ++g_failedLists;
             if (!list) {
                 REX::WARN("[Classification] Classification source '{}' is missing or not FLST.", a_listID);
                 return result;
@@ -704,7 +741,7 @@ namespace ConditionSystem::Classification
         {
             int fallback = 0;
             if (const auto it = g_unknownRolePriorities.find(a_group); it != g_unknownRolePriorities.end())
-                fallback = it->second;
+                fallback = it->second.value;
             if (!a_omod || a_omod->attachPoint.keywordIndex == 0xFFFF) return fallback;
             auto* keyword = RE::detail::BGSKeywordGetTypedKeywordByIndex(
                 RE::KeywordType::kAttachPoint, a_omod->attachPoint.keywordIndex);
@@ -798,7 +835,9 @@ namespace ConditionSystem::Classification
                 if (mode == "coexisting") policy.coexisting = true;
                 else if (mode != "exclusive" && mode != "optionalExclusive")
                     throw std::runtime_error("unsupported group mode for " + group);
-                g_groupPolicies[group] = policy;
+                RegisterGroupPolicy(group, policy, {
+                    providerPriority, loadOrder, a_path.filename().string(), "group:" + group
+                });
             }
 
             const auto& roles = a_root.value("modRoles", json::object());
@@ -807,7 +846,15 @@ namespace ConditionSystem::Classification
                 if (roleName == "unknownModRole") {
                     const auto priorities = entries.value("priorities", json::object());
                     for (const auto& [group, priority] : priorities.items()) {
-                        if (priority.is_number_integer()) g_unknownRolePriorities[group] = priority.get<int>();
+                        if (!priority.is_number_integer()) continue;
+                        ProviderStrength strength{
+                            providerPriority, loadOrder, a_path.filename().string(), "unknownRole:" + group
+                        };
+                        const auto it = g_unknownRolePriorities.find(group);
+                        if (it == g_unknownRolePriorities.end() ||
+                            CompareProviderStrength(strength, it->second.strength, IsJsonPriorityFirst()) > 0) {
+                            g_unknownRolePriorities[group] = { priority.get<int>(), std::move(strength) };
+                        }
                     }
                     continue;
                 }
@@ -823,11 +870,28 @@ namespace ConditionSystem::Classification
                     for (const auto& [group, priority] : priorities.items()) {
                         if (priority.is_number_integer()) role.priorities[group] = priority.get<int>();
                     }
+                    role.strength = {
+                        providerPriority,
+                        loadOrder,
+                        a_path.filename().string(),
+                        "modRole:" + roleName + ":" + listID
+                    };
                     for (const auto keywordID : members.keywords) {
-                        if (const auto [it, inserted] = g_weaponRoles.emplace(keywordID, role);
-                            !inserted && it->second.name != roleName) {
-                            REX::WARN("[Classification] Attach Point {:08X} belongs to both '{}' and '{}'; keeping '{}'.",
-                                keywordID, it->second.name, roleName, it->second.name);
+                        const auto it = g_weaponRoles.find(keywordID);
+                        if (it == g_weaponRoles.end()) {
+                            g_weaponRoles.emplace(keywordID, role);
+                        } else {
+                            const int comparison = CompareProviderStrength(
+                                role.strength, it->second.strength, IsJsonPriorityFirst());
+                            if (comparison > 0) {
+                                REX::WARN("[Classification] Attach Point {:08X} role '{}' from '{}' overrides '{}' from '{}'.",
+                                    keywordID, roleName, role.strength.providerFile,
+                                    it->second.name, it->second.strength.providerFile);
+                                it->second = role;
+                            } else if (role.name != it->second.name || role.priorities != it->second.priorities) {
+                                REX::WARN("[Classification] Attach Point {:08X} role conflict from '{}'; keeping '{}' from '{}'.",
+                                    keywordID, role.strength.providerFile, it->second.name, it->second.strength.providerFile);
+                            }
                         }
                     }
                 }
@@ -914,10 +978,15 @@ namespace ConditionSystem::Classification
                                 order, group);
                             continue;
                         }
-                        g_groupPolicies[group] = {
+                        RegisterGroupPolicy(group, {
                             order == "sourceThenResolutionPriorityThenInstance",
                             node.value("unresolvedTie", "") == "unknown"
-                        };
+                        }, {
+                            root.value("ProviderPriority", root.value("sourceTier", 0)),
+                            GetProviderLoadOrder(root),
+                            a_path.filename().string(),
+                            "legacyGroup:" + group
+                        });
                     }
                 }
                 if (!root.contains("categories") || !root["categories"].is_array()) return;
@@ -1011,7 +1080,7 @@ namespace ConditionSystem::Classification
                     if (!source.instanceContext) continue;
                     bool matched = AnyKeywordID(keywordCache.addedFormIDs, source.members.keywords);
                     int rolePriority = g_unknownRolePriorities.contains(source.group)
-                        ? g_unknownRolePriorities.at(source.group) : 0;
+                        ? g_unknownRolePriorities.at(source.group).value : 0;
                     for (auto* omod : omods) {
                         if (!omod) continue;
                         if (source.members.omods.contains(omod->GetFormID())) matched = true;
@@ -1070,6 +1139,8 @@ namespace ConditionSystem::Classification
         std::unique_lock lock(g_mutex);
         g_rules.clear();
         g_groupPolicies.clear();
+        g_resolvedLists = 0;
+        g_failedLists = 0;
         g_weaponSources.clear();
         g_weaponRoles.clear();
         g_unknownRolePriorities.clear();
@@ -1088,6 +1159,9 @@ namespace ConditionSystem::Classification
         std::sort(files.begin(), files.end());
         for (const auto& path : files) LoadFile(path);
         ArmorConcepts::Load();
+        REX::INFO("[CSF][ClassificationAudit] R49 domain=weapon resolved={} failed={} sources={} status={}",
+            g_resolvedLists, g_failedLists, g_weaponSources.size(),
+            g_failedLists == 0 && g_resolvedLists > 0 && g_weaponSources.size() > 0 ? "ok" : "check");
         REX::INFO("[Classification] Loaded {} legacy rules and {} weapon sources from {} Provider files.",
             g_rules.size(), g_weaponSources.size(), files.size());
     }
@@ -1129,7 +1203,7 @@ namespace ConditionSystem::Classification
                 auto it = exclusive.find(hit.exclusiveGroup);
                 const auto policyIt = g_groupPolicies.find(hit.exclusiveGroup);
                 const GroupPolicy policy =
-                    policyIt == g_groupPolicies.end() ? GroupPolicy{} : policyIt->second;
+                    policyIt == g_groupPolicies.end() ? GroupPolicy{} : policyIt->second.policy;
                 if (policy.coexisting) {
                     const auto key = hit.exclusiveGroup + "\n" + hit.id;
                     if (const auto existing = coexisting.find(key); existing == coexisting.end()) {
@@ -1172,7 +1246,7 @@ namespace ConditionSystem::Classification
                 if (seen.insert(hit.id).second) result.categories.push_back(hit.id);
                 const auto policy = g_groupPolicies.find(hit.exclusiveGroup);
                 if (!hit.exclusiveGroup.empty() &&
-                    (policy == g_groupPolicies.end() || !policy->second.coexisting))
+                    (policy == g_groupPolicies.end() || !policy->second.policy.coexisting))
                     result.selectedByGroup[hit.exclusiveGroup] = hit.id;
                 result.diagnostics.push_back({ hit.ruleID, hit.id, hit.exclusiveGroup, hit.sourceTier,
                     hit.resolutionPriority, hit.priority, hit.instanceMatch });

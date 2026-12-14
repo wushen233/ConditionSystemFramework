@@ -1,0 +1,58 @@
+{
+  "schema": 1,
+  "requiresPlugin": "DLCRobot.esm",
+  "rules": [
+    {
+      "name": "DLC01RaiderFaction",
+      "priority": 200,
+      "faction": "DLCRobot.esm|0x004385",
+      "weapon": [
+        0.35,
+        0.75
+      ],
+      "armor": [
+        0.45,
+        0.85
+      ]
+    },
+    {
+      "name": "DLC01MechanistFaction",
+      "priority": 205,
+      "faction": "DLCRobot.esm|0x0008B5",
+      "weapon": [
+        0.65,
+        0.95
+      ],
+      "armor": [
+        0.7,
+        1.0
+      ]
+    },
+    {
+      "name": "DLC01MechBotFaction",
+      "priority": 205,
+      "faction": "DLCRobot.esm|0x010004",
+      "weapon": [
+        0.65,
+        0.95
+      ],
+      "armor": [
+        0.7,
+        1.0
+      ]
+    },
+    {
+      "name": "DLC01CaravanFaction",
+      "priority": 160,
+      "faction": "DLCRobot.esm|0x00FEFE",
+      "weapon": [
+        0.4,
+        0.8
+      ],
+      "armor": [
+        0.4,
+        0.85
+      ]
+    }
+  ]
+}

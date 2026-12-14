@@ -1,0 +1,175 @@
+{
+  "schema": 1,
+  "requiresPlugin": "DLCCoast.esm",
+  "rules": [
+    {
+      "name": "DLC03TrapperFaction",
+      "priority": 210,
+      "faction": "DLCCoast.esm|0x002DB4",
+      "weapon": [
+        0.25,
+        0.65
+      ],
+      "armor": [
+        0.35,
+        0.75
+      ]
+    },
+    {
+      "name": "DLC03TrapperFactionWoods",
+      "priority": 210,
+      "faction": "DLCCoast.esm|0x002DB5",
+      "weapon": [
+        0.25,
+        0.65
+      ],
+      "armor": [
+        0.35,
+        0.75
+      ]
+    },
+    {
+      "name": "DLC03TrapperFactionCoast",
+      "priority": 210,
+      "faction": "DLCCoast.esm|0x002DB6",
+      "weapon": [
+        0.25,
+        0.65
+      ],
+      "armor": [
+        0.35,
+        0.75
+      ]
+    },
+    {
+      "name": "DLC03AcadiaM01_TrapperFaction",
+      "priority": 210,
+      "faction": "DLCCoast.esm|0x0269DF",
+      "weapon": [
+        0.25,
+        0.65
+      ],
+      "armor": [
+        0.35,
+        0.75
+      ]
+    },
+    {
+      "name": "DLC03ChildrenofAtomFaction",
+      "priority": 215,
+      "faction": "DLCCoast.esm|0x004462",
+      "weapon": [
+        0.45,
+        0.85
+      ],
+      "armor": [
+        0.4,
+        0.8
+      ]
+    },
+    {
+      "name": "DLC03ChildrenofAtomGenericNPCFaction",
+      "priority": 215,
+      "faction": "DLCCoast.esm|0x004488",
+      "weapon": [
+        0.45,
+        0.85
+      ],
+      "armor": [
+        0.4,
+        0.8
+      ]
+    },
+    {
+      "name": "DLC03ChildrenofAtomExteriorGuardFaction",
+      "priority": 215,
+      "faction": "DLCCoast.esm|0x004476",
+      "weapon": [
+        0.45,
+        0.85
+      ],
+      "armor": [
+        0.4,
+        0.8
+      ]
+    },
+    {
+      "name": "DLC03ChildrenofAtomInteriorGuardFaction",
+      "priority": 215,
+      "faction": "DLCCoast.esm|0x0044C2",
+      "weapon": [
+        0.45,
+        0.85
+      ],
+      "armor": [
+        0.4,
+        0.8
+      ]
+    },
+    {
+      "name": "DLC03AcadiaFaction",
+      "priority": 220,
+      "faction": "DLCCoast.esm|0x00463D",
+      "weapon": [
+        0.55,
+        0.9
+      ],
+      "armor": [
+        0.55,
+        0.9
+      ]
+    },
+    {
+      "name": "DLC03AcadiaGenericNPCFaction",
+      "priority": 220,
+      "faction": "DLCCoast.esm|0x04F110",
+      "weapon": [
+        0.55,
+        0.9
+      ],
+      "armor": [
+        0.55,
+        0.9
+      ]
+    },
+    {
+      "name": "DLC03SettlementFarHarborFaction",
+      "priority": 165,
+      "faction": "DLCCoast.esm|0x005C7E",
+      "weapon": [
+        0.4,
+        0.8
+      ],
+      "armor": [
+        0.45,
+        0.85
+      ]
+    },
+    {
+      "name": "DLC03SettlementFarHarborGenericNPCFaction",
+      "priority": 165,
+      "faction": "DLCCoast.esm|0x005CB3",
+      "weapon": [
+        0.4,
+        0.8
+      ],
+      "armor": [
+        0.45,
+        0.85
+      ]
+    },
+    {
+      "name": "DLC03NakanoFamilyFaction",
+      "priority": 165,
+      "faction": "DLCCoast.esm|0x003ECB",
+      "weapon": [
+        0.4,
+        0.8
+      ],
+      "armor": [
+        0.45,
+        0.85
+      ]
+    }
+  ]
+}

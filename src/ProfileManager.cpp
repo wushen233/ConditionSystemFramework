@@ -2,6 +2,7 @@
 #include "ConditionCore.h"
 #include "ClassificationManager.h"
 #include "ProfileManager.h"
+#include "DurabilityProfiles.h"
 #include "ConditionMath.h"
 #include "Repair/RepairSystem.h"
 #include "Translation.h" 
@@ -483,14 +484,19 @@ namespace ConditionSystem {
         };
 
         try {
+            std::vector<std::filesystem::path> files;
             for (const auto& entry : std::filesystem::directory_iterator(a_baseDir / a_subDir)) {
-                if (entry.path().extension() != ".json") continue;
+                if (entry.is_regular_file() && entry.path().extension() == ".json") files.push_back(entry.path());
+            }
+            std::sort(files.begin(), files.end());
+
+            for (const auto& path : files) {
                 // 可选的快速名称过滤（用于 Perk_/AV_ 前缀筛选等）
                 if constexpr (!std::is_same_v<std::decay_t<Filter>, std::nullptr_t>) {
-                    if (!a_filenameFilter(entry.path().filename().string())) continue;
+                    if (!a_filenameFilter(path.filename().string())) continue;
                 }
                 try {
-                    std::ifstream file(entry.path());
+                    std::ifstream file(path);
                     json j = json::parse(file, nullptr, true, true);
                     std::string wrapper(a_wrapperKey);
 
@@ -505,7 +511,12 @@ namespace ConditionSystem {
                         ProcessSingle(j);
                     }
                 }
-                catch (...) {}
+                catch (const std::exception& e) {
+                    REX::WARN("[ProfileManager] Skipping invalid config '{}': {}", path.string(), e.what());
+                }
+                catch (...) {
+                    REX::WARN("[ProfileManager] Skipping invalid config '{}' due to an unknown parser error.", path.string());
+                }
             }
         }
         catch (const std::filesystem::filesystem_error& e) {
@@ -702,6 +713,7 @@ namespace ConditionSystem {
     }
 
     void LoadAllProfiles() {
+        LoadNpcConditionRules();
         std::unique_lock<std::shared_mutex> lock(g_profileMutex);
         {
             std::unique_lock<std::shared_mutex> cacheLock(g_itemFlagsCacheMutex);
@@ -945,26 +957,41 @@ namespace ConditionSystem {
         try {
             const auto formulaDir = durabilityDir / "DamageFormula";
             if (std::filesystem::exists(formulaDir)) {
+                std::vector<std::filesystem::path> formulaFiles;
                 for (const auto& entry : std::filesystem::directory_iterator(formulaDir)) {
-                if (entry.path().extension() != ".json") continue;
-                if (std::filesystem::is_directory(entry.path())) continue;
-                try {
-                    std::ifstream file(entry.path());
-                    json j = json::parse(file, nullptr, true, true);
-                    if (j.contains("DamageFormula") && j["DamageFormula"].is_object()) {
-                        auto& df = j["DamageFormula"];
-                        g_damageFormula.enabled = df.value("enabled", true);
-                        g_damageFormula.baseHardness = df.value("baseHardness", 1.0f);
-                        g_damageFormula.glanceThreshold = df.value("glanceThreshold", 0.7f);
-                        g_damageFormula.glanceMultiplier = df.value("glanceMultiplier", 0.1f);
-                        g_damageFormula.scratchThreshold = df.value("scratchThreshold", 0.3f);
-                        g_damageFormula.scratchMultiplier = df.value("scratchMultiplier", 0.4f);
-                        g_damageFormula.durabilityDamageConstant = df.value("durabilityDamageConstant", 0.15f);
-                        Math::NormalizePhaseThresholds(g_damageFormula.glanceThreshold, g_damageFormula.scratchThreshold);
+                    if (entry.is_regular_file() && entry.path().extension() == ".json") formulaFiles.push_back(entry.path());
+                }
+                std::sort(formulaFiles.begin(), formulaFiles.end());
+
+                for (const auto& path : formulaFiles) {
+                    try {
+                        std::ifstream file(path);
+                        json j = json::parse(file, nullptr, true, true);
+                        if (!j.contains("DamageFormula")) continue;
+                        if (!j["DamageFormula"].is_object()) throw std::runtime_error("'DamageFormula' must be an object");
+
+                        const auto& df = j["DamageFormula"];
+                        auto candidate = g_damageFormula;
+                        const auto read = [&df](const char* key, auto& value) {
+                            if (df.contains(key)) value = df.at(key).get<std::decay_t<decltype(value)>>();
+                        };
+                        read("enabled", candidate.enabled);
+                        read("baseHardness", candidate.baseHardness);
+                        read("glanceThreshold", candidate.glanceThreshold);
+                        read("glanceMultiplier", candidate.glanceMultiplier);
+                        read("scratchThreshold", candidate.scratchThreshold);
+                        read("scratchMultiplier", candidate.scratchMultiplier);
+                        read("durabilityDamageConstant", candidate.durabilityDamageConstant);
+                        Math::NormalizePhaseThresholds(candidate.glanceThreshold, candidate.scratchThreshold);
+                        g_damageFormula = candidate;
+                    }
+                    catch (const std::exception& e) {
+                        REX::WARN("[ProfileManager] Skipping invalid DamageFormula config '{}': {}", path.string(), e.what());
+                    }
+                    catch (...) {
+                        REX::WARN("[ProfileManager] Skipping DamageFormula config '{}' due to an unknown parser error.", path.string());
                     }
                 }
-                catch (...) {}
-            }
             }
         }
         catch (const std::filesystem::filesystem_error& e) {
@@ -1077,13 +1104,19 @@ namespace ConditionSystem {
             },
             "modifiers");
 
+        // Older packages carry a demonstration profile for engine-managed power armor.
+        std::erase_if(g_armorProfiles, [](const ArmorProfile& profile) {
+            return DurabilityProfiles::LegacyArmorRule(profile, "Heavy_Power_Armor_Plating", "ArmorTypePower");
+        });
         auto sortByPriority = [](const auto& a, const auto& b) { return a.priority > b.priority; };
-        std::sort(g_weaponProfiles.begin(), g_weaponProfiles.end(), sortByPriority);
-        std::sort(g_armorProfiles.begin(), g_armorProfiles.end(), sortByPriority);
-        std::sort(g_modifierProfiles.begin(), g_modifierProfiles.end(), sortByPriority);
-        std::sort(g_omodProfiles.begin(), g_omodProfiles.end(), sortByPriority);
-        std::sort(g_durabilityCategoryModifiers.begin(), g_durabilityCategoryModifiers.end(), sortByPriority);
-        std::sort(g_skillWearModifiers.begin(), g_skillWearModifiers.end(), sortByPriority);
+        // Files are loaded in lexical order above. Preserve that deterministic
+        // order for equal-priority matches, including profile array order.
+        std::stable_sort(g_weaponProfiles.begin(), g_weaponProfiles.end(), sortByPriority);
+        std::stable_sort(g_armorProfiles.begin(), g_armorProfiles.end(), sortByPriority);
+        std::stable_sort(g_modifierProfiles.begin(), g_modifierProfiles.end(), sortByPriority);
+        std::stable_sort(g_omodProfiles.begin(), g_omodProfiles.end(), sortByPriority);
+        std::stable_sort(g_durabilityCategoryModifiers.begin(), g_durabilityCategoryModifiers.end(), sortByPriority);
+        std::stable_sort(g_skillWearModifiers.begin(), g_skillWearModifiers.end(), sortByPriority);
         REX::INFO("[ProfileManager] Loaded {} skill wear modifiers.", g_skillWearModifiers.size());
 
         ConditionSystem::Repair::LoadRepairKitProfiles();
@@ -1098,29 +1131,11 @@ namespace ConditionSystem {
     // a_form 必须支持 GetFormID() 且可隐式转为 TESForm*（用于 HasKeywordString）
     // =========================================================================
     template<typename TProfile, typename TForm>
-    TProfile MatchProfile(
-        const std::vector<TProfile>& a_profiles,
-        TForm* a_form,
-        RE::ExtraDataList* a_extraList,
-        const TProfile& a_default,
-        const Classification::Result* a_cachedCategories = nullptr)
+    static const TProfile& MatchLegacyProfile(const std::vector<TProfile>& a_profiles,
+        TForm* a_form, RE::ExtraDataList* a_extraList, const TProfile& a_default)
     {
         if (!a_form) return a_default;
-        std::uint32_t targetID = a_form->GetFormID();
-        std::shared_lock<std::shared_mutex> lock(g_profileMutex);
-
-        // 分类条件是耐久基础 Profile 的首要匹配依据，并使用当前实例结果。
-        if constexpr (requires { std::declval<TProfile>().appliesTo; }) {
-            const auto categories = a_cachedCategories
-                ? *a_cachedCategories
-                : Classification::Evaluate(a_form, a_extraList);
-            for (const auto& profile : a_profiles) {
-                const bool hasPredicate = !profile.appliesTo.all.empty() ||
-                    !profile.appliesTo.any.empty() || !profile.appliesTo.none.empty();
-                if (hasPredicate && MatchesCategoryPredicate(categories, profile.appliesTo)) return profile;
-            }
-        }
-
+        const auto targetID = a_form->GetFormID();
         // 优先按 formID 精确匹配
         for (const auto& profile : a_profiles) {
             if (!profile.formIDs.empty()) {
@@ -1145,50 +1160,67 @@ namespace ConditionSystem {
         return a_domain == "Any" || (a_weapon && a_domain == "Weapon") || (!a_weapon && a_domain == "Armor");
     }
 
-    WeaponProfile GetProfileForWeapon(RE::TESObjectWEAP* weap, RE::ExtraDataList* a_extraList) {
-        const auto categories = Classification::Evaluate(weap, a_extraList);
-        auto profile = MatchProfile(g_weaponProfiles, weap, a_extraList, g_defaultWeaponProfile, &categories);
-        if (!weap) return profile;
-        std::shared_lock<std::shared_mutex> lock(g_profileMutex);
-        for (const auto& modifier : g_durabilityCategoryModifiers) {
-            const bool hasPredicate = !modifier.appliesTo.all.empty() ||
-                !modifier.appliesTo.any.empty() || !modifier.appliesTo.none.empty();
-            if (!DurabilityDomainMatches(modifier.domain, true) ||
-                !hasPredicate ||
-                !MatchesCategoryPredicate(categories, modifier.appliesTo)) continue;
-            profile.maxDurability *= modifier.maxDurabilityMult;
-            profile.degradeRate = profile.degradeRate * modifier.degradeMult + modifier.degradeRateFlat;
+    template<typename Profile, typename Form>
+    static Profile ResolveEquipmentProfile(Form* object, RE::ExtraDataList* extra,
+        const std::vector<Profile>& profiles, const Profile& fallback)
+    {
+        if (!object) {
+            std::shared_lock lock{ g_profileMutex };
+            return fallback;
         }
+        constexpr bool weapon = std::is_same_v<Profile, WeaponProfile>;
+        const auto categories = Classification::Evaluate(object, extra);
+        std::shared_lock lock{ g_profileMutex };
+        const auto found = std::find_if(profiles.begin(), profiles.end(), [&](const auto& entry) {
+            return DurabilityProfiles::HasPredicate(entry.appliesTo) &&
+                MatchesCategoryPredicate(categories, entry.appliesTo);
+        });
+        const Profile* base = found == profiles.end() ?
+            &MatchLegacyProfile(profiles, object, extra, fallback) : &*found;
+        if constexpr (!weapon) {
+            if (DurabilityProfiles::MaterialBase(*base)) {
+                const auto special = std::find_if(profiles.begin(), profiles.end(), [](const ArmorProfile& entry) {
+                    return DurabilityProfiles::LegacyArmorRule(entry, "Hazmat_Suit_Rubber", "ArmorTypeHazmat");
+                });
+                if (special != profiles.end() && HasKeywordString(object, extra, "ArmorTypeHazmat")) base = &*special;
+            }
+        }
+
+        auto profile = *base;
+        profile.isExcluded = profile.isExcluded || DurabilityProfiles::ExactExclusion(profiles, object->GetFormID());
+        DurabilityProfiles::Modifiers modifiers;
+        for (const auto& modifier : g_durabilityCategoryModifiers) {
+            if (DurabilityDomainMatches(modifier.domain, weapon) &&
+                DurabilityProfiles::HasPredicate(modifier.appliesTo) &&
+                MatchesCategoryPredicate(categories, modifier.appliesTo)) modifiers.Add(modifier);
+        }
+        modifiers.Apply(profile);
         return profile;
     }
 
-    ArmorProfile GetProfileForArmor(RE::TESObjectARMO* armor, RE::ExtraDataList* a_extraList) {
-        const auto categories = Classification::Evaluate(armor, a_extraList);
-        auto profile = MatchProfile(g_armorProfiles, armor, a_extraList, g_defaultArmorProfile, &categories);
-        if (!armor) return profile;
-        std::shared_lock<std::shared_mutex> lock(g_profileMutex);
-        for (const auto& modifier : g_durabilityCategoryModifiers) {
-            const bool hasPredicate = !modifier.appliesTo.all.empty() ||
-                !modifier.appliesTo.any.empty() || !modifier.appliesTo.none.empty();
-            if (!DurabilityDomainMatches(modifier.domain, false) ||
-                !hasPredicate ||
-                !MatchesCategoryPredicate(categories, modifier.appliesTo)) continue;
-            profile.maxDurability *= modifier.maxDurabilityMult;
-            profile.degradeRate = profile.degradeRate * modifier.degradeMult + modifier.degradeRateFlat;
-        }
-        return profile;
+    WeaponProfile GetProfileForWeapon(RE::TESObjectWEAP* weap, RE::ExtraDataList* extra)
+    {
+        return ResolveEquipmentProfile(weap, extra, g_weaponProfiles, g_defaultWeaponProfile);
+    }
+
+    ArmorProfile GetProfileForArmor(RE::TESObjectARMO* armor, RE::ExtraDataList* extra)
+    {
+        return ResolveEquipmentProfile(armor, extra, g_armorProfiles, g_defaultArmorProfile);
     }
 
     AmmoProfile GetProfileForAmmo(RE::TESAmmo* a_ammo) {
-        return MatchProfile(g_ammoProfiles, a_ammo, nullptr, g_defaultAmmoProfile);
+        std::shared_lock lock{ g_profileMutex };
+        return MatchLegacyProfile(g_ammoProfiles, a_ammo, nullptr, g_defaultAmmoProfile);
     }
 
     ModifierProfile GetProfileForModifier(RE::TESForm* omodForm) {
-        return MatchProfile(g_modifierProfiles, omodForm, nullptr, g_defaultModifierProfile);
+        std::shared_lock lock{ g_profileMutex };
+        return MatchLegacyProfile(g_modifierProfiles, omodForm, nullptr, g_defaultModifierProfile);
     }
 
     OmodProfile GetProfileForOmod(RE::BGSMod::Attachment::Mod* omod) {
-        return MatchProfile(g_omodProfiles, omod, nullptr, g_defaultOmodProfile);
+        std::shared_lock lock{ g_profileMutex };
+        return MatchLegacyProfile(g_omodProfiles, omod, nullptr, g_defaultOmodProfile);
     }
 
     float GetEffectiveMaxDurability(RE::TESBoundObject* a_object, RE::ExtraDataList* a_extraList) {
@@ -1322,7 +1354,7 @@ bool TryGetSkillRequirementValue(const SkillRequirement& a_requirement, RE::Play
                         REX::WARN("[DEBUG-LIMIT-b673] Non-finite OverRepair limit in rule '{}'; using normal repair limit.", rule.ruleName);
                         return 1.0f;
                     }
-                    return result;
+                    return Math::RepairLimit(result, true);
                 }
                 // The selected provider can still contain an optional rule whose
                 // record is unavailable. Keep scanning for a later valid rule.
@@ -1365,10 +1397,7 @@ bool TryGetSkillRequirementValue(const SkillRequirement& a_requirement, RE::Play
             REX::WARN("[DEBUG-LIMIT-b673] Invalid repair-kit limit {}; using 1.0.", kitCap);
             return 1.0f;
         }
-        if (!g_mcmSettings.enableOverCondition.load() && kitCap > 1.0f) {
-            kitCap = 1.0f;
-        }
-        return std::max(0.0f, kitCap);
+        return Math::RepairLimit(kitCap, g_mcmSettings.enableOverCondition.load());
     }
 
     JuryRigResult EvaluateJuryRigging(RE::TESBoundObject* a_target, RE::ExtraDataList* a_targetExtra, RE::TESBoundObject* a_material, RE::ExtraDataList* a_materialExtra) {

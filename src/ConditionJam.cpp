@@ -1,76 +1,109 @@
-﻿#include "pch.h"
+#include "pch.h"
 #include "ConditionCore.h"
 #include "ConditionUI.h"
+#include "UnjamLifecycle.h"
 
-#include <thread>
 #include <chrono>
+#include <mutex>
+#include <optional>
 
 namespace ConditionSystem
 {
-    // =========================================================================
-    // 完整排障流程 (异步)
-    // =========================================================================
-
-    void TriggerFullUnjam(RE::Actor* a_actor)
+    namespace
     {
-        if (!a_actor) return;
+        using Clock = std::chrono::steady_clock;
 
-        ConditionSystem::g_isUnjamming.store(true);
-        ConditionSystem::g_unjamProgress.store(0.0f);
-        const bool energyFault = ConditionSystem::IsCurrentWeaponEnergyFault();
+        struct FullUnjamOperation
+        {
+            WeaponInstanceIdentity owner;
+            FaultType type;
+            std::uint64_t revision;
+            UnjamTimer timer;
+            Clock::time_point last;
+            unsigned ticks{};
+            float maxGap{};
+        };
+
+        std::mutex unjamMutex;
+        std::optional<FullUnjamOperation> operation;
+
+        void EndLocked(const char* reason, bool cleared)
+        {
+            if (operation && g_mcmSettings.enableLogging.load()) {
+                const auto& op = *operation;
+                REX::INFO("[CSF][Unjam] R57b action={} form={:08X} rev={} elapsed={:.3f} duration={:.3f} ticks={} maxGapMs={:.2f}",
+                    reason, op.owner.weaponFormID, op.revision, op.timer.elapsed, op.timer.duration, op.ticks, op.maxGap * 1000);
+            }
+            operation.reset();
+            ConditionUI::ShowUnjammingUI(false);
+            g_unjamProgress.store(cleared ? 1.0f : 0.0f);
+            g_isUnjamming.store(false);
+        }
+    }
+
+    void CancelFullUnjam()
+    {
+        std::lock_guard lock(unjamMutex);
+        EndLocked("session_reset", false);
+    }
+
+    void TriggerFullUnjam(RE::Actor* actor)
+    {
+        if (!actor || actor != RE::PlayerCharacter::GetSingleton()) return;
+        FaultType type;
+        {
+            std::lock_guard lock(unjamMutex);
+            if (operation || !g_isGameRunning.load()) return;
+            const auto fault = GetWeaponFaultSnapshot();
+            if (!fault.IsWeaponJammed() && !fault.IsEnergyFault()) return;
+            type = fault.faultType;
+            const float duration = UnjamDuration(g_mcmSettings.fullUnjamDuration.load());
+            operation.emplace(FullUnjamOperation{fault.faultOwner, type, fault.faultRevision, {duration}, Clock::now()});
+            g_unjamProgress.store(0.0f);
+            g_isUnjamming.store(true);
+            ConditionUI::ShowUnjammingUI(true);
+            if (g_mcmSettings.enableLogging.load())
+                REX::INFO("[CSF][Unjam] R57b action=start form={:08X} rev={} duration={:.3f}",
+                    fault.faultOwner.weaponFormID, fault.faultRevision, duration);
+        }
         RE::SendHUDMessage::ShowHUDMessage(
-            energyFault ? "$CSF_EnergyUnjamming" : "$CSF_Unjamming",
+            type == FaultType::EnergySystemFault ? "$CSF_EnergyUnjamming" : "$CSF_Unjamming",
             "WPNPistol10mmFireDry", true, true);
+    }
 
-        // 使用 ActorHandle 替代裸指针，防止分离线程中 use-after-free
-        auto actorHandle = a_actor->GetHandle();
+    void UpdateFullUnjam(bool paused)
+    {
+        if (!g_isUnjamming.load()) return;
+        const auto equipped = paused ? WeaponInstanceIdentity{} : GetEquippedWeaponInstanceIdentity();
+        std::unique_lock lock(unjamMutex);
+        if (!operation) return;
+        auto& op = *operation;
+        if (!g_isGameRunning.load()) return EndLocked("session_reset", false);
+        const auto now = Clock::now();
+        const float delta = std::chrono::duration<float>(now - op.last).count();
+        op.last = now;
+        if (paused) {
+            ConditionUI::ShowUnjammingUI(false);
+            return;
+        }
+        if (equipped != op.owner) return EndLocked("switch", false);
+        const auto fault = GetWeaponFaultSnapshot();
+        if (fault.faultOwner != op.owner || fault.faultType != op.type || fault.faultRevision != op.revision)
+            return EndLocked("fault_changed", false);
 
-        std::thread([actorHandle]() {
-            // 给引擎 0.25 秒的缓冲期
-            // 防止在 reloadComplete 的瞬间放下武器被引擎的 Idle 动画覆盖吞没
-            std::this_thread::sleep_for(std::chrono::milliseconds(250));
-
-            if (!ConditionSystem::g_isGameRunning.load()) return;
-
-            // 强制放下武器并显示 UI (放入Task确保在主线程执行)
-            if (auto task = F4SE::GetTaskInterface()) {
-                task->AddTask([actorHandle]() {
-                    auto ref = actorHandle.get();
-                    auto actor = ref ? ref->As<RE::Actor>() : nullptr;
-                    if (actor) actor->DrawWeaponMagicHands(false);
-                    ConditionSystem::ConditionUI::ShowUnjammingUI(true);
-                    });
-            }
-
-            // 播放进度条
-            for (int i = 1; i <= 90; ++i) {
-                if (!ConditionSystem::g_isGameRunning.load()) return;
-                std::this_thread::sleep_for(std::chrono::milliseconds(16));
-                float progress = i / 90.0f;
-                if (auto task = F4SE::GetTaskInterface()) {
-                    task->AddTask([progress]() {
-                        ConditionSystem::ConditionUI::UpdateUnjammingProgress(progress);
-                        ConditionSystem::g_unjamProgress.store(progress);
-                        });
-                }
-            }
-
-            // 恢复武器并解除锁定
-            if (auto task = F4SE::GetTaskInterface()) {
-                task->AddTask([actorHandle]() {
-                    auto ref = actorHandle.get();
-                    auto actor = ref ? ref->As<RE::Actor>() : nullptr;
-                    if (actor) actor->DrawWeaponMagicHands(true);
-                    ConditionSystem::ConditionUI::ShowUnjammingUI(false);
-                    const bool energyFault = ConditionSystem::IsCurrentWeaponEnergyFault();
-                    ConditionSystem::ClearCurrentWeaponFault();
-                    ConditionSystem::g_isUnjamming.store(false);
-                    ConditionSystem::g_unjamProgress.store(1.0f);
-                    RE::SendHUDMessage::ShowHUDMessage(
-                        energyFault ? "$CSF_EnergyUnjamSuccess" : "$CSF_UnjamSuccess",
-                        nullptr, true, true);
-                    });
-            }
-            }).detach();
+        ++op.ticks;
+        op.maxGap = std::max(op.maxGap, delta);
+        ConditionUI::ShowUnjammingUI(true);
+        const float progress = op.timer.Advance(delta, false);
+        g_unjamProgress.store(progress);
+        if (progress < 1.0f) return;
+        const auto type = op.type;
+        const bool cleared = g_weaponFaultController.ClearFaultIfMatches(op.owner, type, op.revision);
+        EndLocked(cleared ? "complete" : "fault_changed", cleared);
+        lock.unlock();
+        if (cleared)
+            RE::SendHUDMessage::ShowHUDMessage(
+                type == FaultType::EnergySystemFault ? "$CSF_EnergyUnjamSuccess" : "$CSF_UnjamSuccess",
+                nullptr, true, true);
     }
 }

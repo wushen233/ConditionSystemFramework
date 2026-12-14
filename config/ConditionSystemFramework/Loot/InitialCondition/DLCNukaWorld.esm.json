@@ -1,0 +1,149 @@
+{
+  "schema": 1,
+  "requiresPlugin": "DLCNukaWorld.esm",
+  "rules": [
+    {
+      "name": "DLC04GangDisciplesFaction",
+      "priority": 230,
+      "faction": "DLCNukaWorld.esm|0x00F438",
+      "weapon": [
+        0.45,
+        0.85
+      ],
+      "armor": [
+        0.5,
+        0.9
+      ]
+    },
+    {
+      "name": "DLC04GangOperatorsFaction",
+      "priority": 235,
+      "faction": "DLCNukaWorld.esm|0x00F439",
+      "weapon": [
+        0.6,
+        0.95
+      ],
+      "armor": [
+        0.55,
+        0.9
+      ]
+    },
+    {
+      "name": "DLC04GangOperatorsNukaWorldNPCFaction",
+      "priority": 235,
+      "faction": "DLCNukaWorld.esm|0x021D66",
+      "weapon": [
+        0.6,
+        0.95
+      ],
+      "armor": [
+        0.55,
+        0.9
+      ]
+    },
+    {
+      "name": "DLC04GangPackFaction",
+      "priority": 225,
+      "faction": "DLCNukaWorld.esm|0x00F43A",
+      "weapon": [
+        0.35,
+        0.75
+      ],
+      "armor": [
+        0.45,
+        0.85
+      ]
+    },
+    {
+      "name": "DLC04RaiderWorkshopNPCFaction",
+      "priority": 180,
+      "faction": "DLCNukaWorld.esm|0x0143EE",
+      "weapon": [
+        0.35,
+        0.75
+      ],
+      "armor": [
+        0.4,
+        0.8
+      ]
+    },
+    {
+      "name": "DLC04HubRaiderFaction",
+      "priority": 180,
+      "faction": "DLCNukaWorld.esm|0x039280",
+      "weapon": [
+        0.35,
+        0.75
+      ],
+      "armor": [
+        0.4,
+        0.8
+      ]
+    },
+    {
+      "name": "DLC04CommonwealthRaiderFaction",
+      "priority": 180,
+      "faction": "DLCNukaWorld.esm|0x05651C",
+      "weapon": [
+        0.35,
+        0.75
+      ],
+      "armor": [
+        0.4,
+        0.8
+      ]
+    },
+    {
+      "name": "DLC04SettlementTraderFaction",
+      "priority": 170,
+      "faction": "DLCNukaWorld.esm|0x01CB6F",
+      "weapon": [
+        0.4,
+        0.8
+      ],
+      "armor": [
+        0.4,
+        0.8
+      ]
+    },
+    {
+      "name": "DLC04TraderGeneric",
+      "priority": 170,
+      "faction": "DLCNukaWorld.esm|0x03C623",
+      "weapon": [
+        0.4,
+        0.8
+      ],
+      "armor": [
+        0.4,
+        0.8
+      ]
+    },
+    {
+      "name": "DLC04HubologistFaction",
+      "priority": 170,
+      "faction": "DLCNukaWorld.esm|0x00CC95",
+      "weapon": [
+        0.4,
+        0.8
+      ],
+      "armor": [
+        0.4,
+        0.8
+      ]
+    },
+    {
+      "name": "DLC04SettlementGuardFaction",
+      "priority": 190,
+      "faction": "DLCNukaWorld.esm|0x01CB70",
+      "weapon": [
+        0.5,
+        0.85
+      ],
+      "armor": [
+        0.5,
+        0.9
+      ]
+    }
+  ]
+}

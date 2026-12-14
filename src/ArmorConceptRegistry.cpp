@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "ArmorConceptRegistry.h"
 #include "ProfileManager.h"
+#include "ProviderStrength.h"
 
 #include <RE/B/BGSListForm.h>
 #include <RE/B/BGSMod.h>
@@ -24,6 +25,7 @@ namespace ConditionSystem::ArmorConcepts
         {
             Role role{ Role::Unknown };
             std::unordered_map<std::string, int> priorities;
+            ProviderStrength strength;
         };
 
         struct Source
@@ -50,6 +52,8 @@ namespace ConditionSystem::ArmorConcepts
         std::shared_mutex g_mutex;
         std::vector<Concept> g_concepts;
         std::unordered_map<RE::BGSKeyword*, RoleRegistration> g_attachRoles;
+        std::size_t g_resolvedLists = 0;
+        std::size_t g_failedLists = 0;
         std::unordered_set<std::string> g_registeredLists;
         std::mutex g_conflictLogMutex;
         std::unordered_set<std::string> g_loggedConflicts;
@@ -148,6 +152,20 @@ namespace ConditionSystem::ArmorConcepts
             if (value == "legendary") return Role::Legendary;
             if (value == "misc") return Role::Misc;
             return Role::Unknown;
+        }
+
+        std::string_view RoleName(Role role)
+        {
+            switch (role) {
+            case Role::Size: return "size";
+            case Role::Tier: return "tier";
+            case Role::Lining: return "lining";
+            case Role::Weave: return "weave";
+            case Role::Paint: return "paint";
+            case Role::Legendary: return "legendary";
+            case Role::Misc: return "misc";
+            default: return "unknown";
+            }
         }
 
         RE::BGSKeyword* GetAttachPoint(RE::BGSMod::Attachment::Mod* omod)
@@ -255,6 +273,8 @@ namespace ConditionSystem::ArmorConcepts
             const auto runtimeID = ParseFormID(listID);
             auto* form = runtimeID ? RE::TESForm::GetFormByID(runtimeID) : nullptr;
             auto* list = form ? form->As<RE::BGSListForm>() : nullptr;
+            if (list) ++g_resolvedLists;
+            else ++g_failedLists;
             if (!list) REX::WARN("[ArmorConcepts] Provider '{}' list '{}' is missing or not FLST.", provider, listID);
             return list;
         }
@@ -263,7 +283,8 @@ namespace ConditionSystem::ArmorConcepts
             const json& root,
             const std::string& provider,
             int providerPriority,
-            std::uint32_t loadOrder)
+            std::uint32_t loadOrder,
+            const std::string& providerFile)
         {
             const auto& roles = root.value("modRoles", json::object());
             if (!roles.is_object()) return;
@@ -277,6 +298,12 @@ namespace ConditionSystem::ArmorConcepts
                     if (!list) continue;
                     RoleRegistration registration;
                     registration.role = role;
+                    registration.strength = {
+                        providerPriority,
+                        loadOrder,
+                        providerFile,
+                        "modRole:" + roleName + ":" + listID
+                    };
                     if (value.is_object()) {
                         const auto& priorities = value.value("priorities", json::object());
                         if (!priorities.is_object()) throw std::runtime_error("'priorities' must be an object");
@@ -288,10 +315,24 @@ namespace ConditionSystem::ArmorConcepts
                     std::unordered_set<std::uint32_t> visiting;
                     CompileList(list, source, false, true, visiting);
                     for (auto* keyword : source.keywords) {
-                        if (const auto [it, inserted] = g_attachRoles.emplace(keyword, registration);
-                            !inserted && it->second.role != role)
-                            REX::WARN("[ArmorConcepts] Attach Point {:08X} registered to multiple ModRoles; ignoring later role '{}'.",
-                                keyword->GetFormID(), roleName);
+                        const auto it = g_attachRoles.find(keyword);
+                        if (it == g_attachRoles.end()) {
+                            g_attachRoles.emplace(keyword, registration);
+                            continue;
+                        }
+
+                        const int comparison = CompareProviderStrength(
+                            registration.strength, it->second.strength, g_jsonPriorityFirst);
+                        if (comparison > 0) {
+                            REX::WARN("[ArmorConcepts] Attach Point {:08X} role '{}' from '{}' overrides '{}' from '{}'.",
+                                keyword->GetFormID(), roleName, registration.strength.providerFile,
+                                RoleName(it->second.role), it->second.strength.providerFile);
+                            it->second = registration;
+                        } else if (it->second.role != role || it->second.priorities != registration.priorities) {
+                            REX::WARN("[ArmorConcepts] Attach Point {:08X} role conflict from '{}'; keeping '{}' from '{}'.",
+                                keyword->GetFormID(), registration.strength.providerFile,
+                                RoleName(it->second.role), it->second.strength.providerFile);
+                        }
                     }
                 }
             }
@@ -313,7 +354,7 @@ namespace ConditionSystem::ArmorConcepts
                 const auto provider = root.value("provider", path.filename().string());
                 const auto providerPriority = root.value("ProviderPriority", 0);
                 const auto loadOrder = ProviderLoadOrder(root);
-                ReadRoles(root, provider, providerPriority, loadOrder);
+                ReadRoles(root, provider, providerPriority, loadOrder, path.filename().string());
                 const auto& classifications = root.value("classifications", json::object());
                 if (!classifications.is_object()) throw std::runtime_error("'classifications' must be an object");
                 for (const auto& [conceptID, entries] : classifications.items()) {
@@ -401,6 +442,8 @@ namespace ConditionSystem::ArmorConcepts
         std::unique_lock lock(g_mutex);
         g_concepts.clear();
         g_attachRoles.clear();
+        g_resolvedLists = 0;
+        g_failedLists = 0;
         g_registeredLists.clear();
         g_jsonPriorityFirst = true;
         g_baseContextPriority = 100;
@@ -441,6 +484,9 @@ namespace ConditionSystem::ArmorConcepts
             }
             LoadFile(path);
         }
+        REX::INFO("[CSF][ClassificationAudit] R49 domain=armor resolved={} failed={} concepts={} status={}",
+            g_resolvedLists, g_failedLists, g_concepts.size(),
+            g_failedLists == 0 && g_resolvedLists > 0 && g_concepts.size() > 0 ? "ok" : "check");
         REX::INFO("[ArmorConcepts] Compiled {} concepts and {} attach-point roles.", g_concepts.size(), g_attachRoles.size());
     }
 

@@ -42,9 +42,9 @@
   &quot;DamageFormula&quot;: {
     &quot;enabled&quot;: true,
     &quot;baseHardness&quot;: 1.0,
-    &quot;glanceThreshold&quot;: 0.3,
+    &quot;glanceThreshold&quot;: 0.7,
     &quot;glanceMultiplier&quot;: 0.1,
-    &quot;scratchThreshold&quot;: 0.7,
+    &quot;scratchThreshold&quot;: 0.3,
     &quot;scratchMultiplier&quot;: 0.4,
     &quot;durabilityDamageConstant&quot;: 0.15
   }
@@ -57,8 +57,8 @@
 <p>然后根据拦截率选择磨损阶段：</p>
 <p>| 条件 | 阶段 | 使用倍率 |
 |---|---|---|
-| <code>blockPercentage &gt;= glanceThreshold</code>，或 &gt;= 0.90 | 完美防御/装甲全额承受冲击 | <code>glanceMultiplier</code> |
-| <code>blockPercentage &lt;= scratchThreshold</code>，或 &lt;= 0.20 | 护甲被贯穿/未起到有效拦截 | <code>scratchMultiplier</code> |
+| <code>blockPercentage &gt;= glanceThreshold</code> | 完美防御/装甲全额承受冲击 | <code>glanceMultiplier</code> |
+| <code>blockPercentage &lt;= scratchThreshold</code> | 护甲被贯穿/未起到有效拦截 | <code>scratchMultiplier</code> |
 | 其他情况 | 常规拦截吸收 | <code>1.0</code> |</p>
 <p>命中数据可用时的基础耐久损耗为：</p>
 <pre><code class="language-text">totalResisted
@@ -87,7 +87,8 @@ durabilityCost = (totalImpact / hardness)
 | <code>scratchThreshold</code> | 进入穿透/低拦截阶段的阈值 |
 | <code>scratchMultiplier</code> | 穿透/低拦截阶段倍率 |
 | <code>durabilityDamageConstant</code> | 伤害转换为耐久损耗的总常数 |</p>
-<p>阈值是比例值，通常在 <code>0.0</code> 到 <code>1.0</code> 之间。不要把它们写成百分数 <code>30</code>、<code>70</code>。</p>
+<p>阈值是比例值，通常在 <code>0.0</code> 到 <code>1.0</code> 之间。不要把它们写成百分数 <code>30</code>、<code>70</code>。<code>scratchThreshold</code> 必须低于 <code>glanceThreshold</code>；loader 会钳制并归一化非法或反向值，确保普通拦截区间可达。</p>
+<p>如果目录中有多个定义 <code>DamageFormula</code> 的 JSON，loader 会按文件名升序依次应用。每个文件只覆盖自己明确提供的字段，因此后面的文件可以只覆盖某一项，不会把其他项重置为默认值。无效文件会整份跳过，并在日志中报告。</p>
 <h2>当前文件中的 ratingMultipliers</h2>
 <p>当前示例 <code>01_DamageFormula.json</code> 还包含 <code>ratingMultipliers</code> 及若干伤害类型说明，但当前 <code>ProfileManager.cpp</code> 的 loader 没有读取这个对象，<code>DamageFormulaConfig</code> 也没有对应字段。因此目前修改 <code>ratingMultipliers</code> 不会改变运行时结果。</p>
 <p>这部分保留在示例文件中是历史设计痕迹，不能当作当前可配置功能。若以后启用伤害类型硬度倍率，需要同时修改 C++ 数据结构、loader、计算路径和文档。</p>
@@ -99,6 +100,7 @@ durabilityCost = (totalImpact / hardness)
 <li><code>fArmorWearMultiplier</code> 是公式结果之后的总磨损倍率。</li>
 </ul>
 <p>JSON 负责公式常数，MCM 负责用户运行时开关和总倍率；两者不是同一个配置层。</p>
+<p>DamageFormula JSON 是安装配置的权威来源，不会保存在 co-save 中。旧版本写入的 <code>DMGF</code> 记录会被读取并忽略，因此更新 JSON 后，旧存档也会使用当前安装的公式配置。</p>
 
   </main>
   <footer>Offline documentation. The Markdown source remains available in the <code>markdown</code> directory.</footer>

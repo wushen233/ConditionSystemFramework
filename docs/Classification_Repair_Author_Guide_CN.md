@@ -13,4 +13,3 @@
 - `Durability/Consumption/SkillModifiers/` 只改变耐久消耗，不授予维修资格。
 
 请以模块文档和 `projects/ConditionSystemFramework/data/F4SE/Plugins/ConditionSystemFramework/` 下的活动配置为准。旧版 `TargetKeywords`、`MatchCategories` 和 `RankLimits` 示例不属于当前 loader 字段。
-

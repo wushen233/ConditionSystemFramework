@@ -1,22 +1,20 @@
 #include "pch.h"
 #include "ConditionCore.h"
 #include "ConditionUI.h"
+#include "FusionSettings.h"
 #include "ConditionHooks.h"
+#include "FusionHudCondition.h"
+#include <fusionframework/Require.h>
 #include "Repair/RepairSystem.h"   
 #include "ConditionWorkbench.h"
-#include "IIF_API.h" 
 #include "ProfileManager.h" 
 #include "Translation.h" 
 #include "DurabilityAPI.h" 
 #include "AnimationAPI.h"
 #include "OARIntegration.h"
 #include <fstream>
+#include <string_view>
 #include <nlohmann/json.hpp>
-
-#define PLUGIN_NAME "ConditionSystemFramework"
-#define PLUGIN_VERSION_MAJOR 1
-#define PLUGIN_VERSION_MINOR 0
-#define PLUGIN_VERSION_PATCH 8
 
 void OnGameExit() { ConditionSystem::g_isGameRunning.store(false); }
 
@@ -26,52 +24,6 @@ static bool g_hooksInstalled = false;
 // reload the same classification graph twice during one game process.
 static bool g_profilesLoadedAtGameDataReady = false;
 
-namespace {
-    struct ItemUICardLayout
-    {
-        int priority{ 0 };
-        std::string anchorTarget{ "$ammo" };
-        std::string anchorMode{ "after" };
-        std::string fallbackAnchorTarget{ "TOP" };
-        std::string fallbackAnchorMode{ "after" };
-    };
-
-    ItemUICardLayout LoadItemUICardLayout()
-    {
-        ItemUICardLayout layout;
-        constexpr const char* path = "Data\\F4SE\\Plugins\\ConditionSystemFramework\\ItemUICards.json";
-        try {
-            std::ifstream file(path);
-            if (!file.is_open()) return layout;
-
-            auto root = nlohmann::json::parse(file, nullptr, true, true);
-            if (!root.is_object()) return layout;
-
-            const nlohmann::json* card = nullptr;
-            if (root.contains("ItemUICards") && root["ItemUICards"].is_object()) {
-                auto& cards = root["ItemUICards"];
-                if (cards.contains("CND") && cards["CND"].is_object()) card = &cards["CND"];
-            }
-            if (!card && root.contains("CND") && root["CND"].is_object()) {
-                card = &root["CND"];
-            }
-            if (!card) return layout;
-
-            layout.priority = card->value("priority", layout.priority);
-            layout.anchorTarget = card->value("anchorTarget", layout.anchorTarget);
-            layout.anchorMode = card->value("anchorMode", layout.anchorMode);
-            layout.fallbackAnchorTarget = card->value("fallbackAnchorTarget", layout.fallbackAnchorTarget);
-            layout.fallbackAnchorMode = card->value("fallbackAnchorMode", layout.fallbackAnchorMode);
-        }
-        catch (const std::exception& e) {
-            REX::WARN("[CSF-IIF] Failed to load ItemUICards.json: {}", e.what());
-        }
-        catch (...) {
-            REX::WARN("[CSF-IIF] Failed to load ItemUICards.json.");
-        }
-        return layout;
-    }
-}
 
 static const char* F4SEMessageName(std::uint32_t a_type)
 {
@@ -103,6 +55,64 @@ static const char* F4SEMessageName(std::uint32_t a_type)
     }
 }
 
+namespace
+{
+    void OnConditionAPIMessage(F4SE::MessagingInterface::Message* a_msg)
+    {
+        if (!a_msg) return;
+        ConditionSystem::ExternalAPI::ResponseRoute route;
+        if (!ConditionSystem::ExternalAPI::ResolveResponseRoute(a_msg->type, a_msg->sender, route)) return;
+
+        auto messaging = F4SE::GetMessagingInterface();
+        if (!messaging) return;
+
+        if (route.messageType == ConditionSystem::DurabilityAPI::kMessage_ProvideInterface) {
+            static ConditionSystem::DurabilityAPI::Interface durabilityInterface = {
+                1,
+                [](RE::TESBoundObject* obj, RE::BGSInventoryItem::Stack* stack) -> float {
+                    return ConditionSystem::DurabilityAPI::GetStackHealthPercent(obj, stack);
+                }
+            };
+            if (!messaging->Dispatch(
+                    route.messageType,
+                    &durabilityInterface,
+                    sizeof(durabilityInterface),
+                    route.receiver)) {
+                REX::WARN("[DurabilityAPI] Failed to respond to requester '{}'.", a_msg->sender);
+            } else {
+                REX::INFO("[DurabilityAPI] Provided interface v{} to '{}'.", durabilityInterface.version, a_msg->sender);
+            }
+        } else if (route.messageType == ConditionSystem::AnimationAPI::kMessage_ProvideInterface) {
+            static ConditionSystem::AnimationAPI::Interface animationInterface = {
+                ConditionSystem::AnimationAPI::kVersion,
+                []() -> ConditionSystem::AnimationAPI::State {
+                    ConditionSystem::AnimationAPI::State state;
+                    const auto fault = ConditionSystem::GetWeaponFaultSnapshot();
+                    state.weaponJammed = fault.IsWeaponJammed();
+                    state.unjamming = ConditionSystem::g_isUnjamming.load();
+                    state.weaponDrawn = ConditionSystem::g_isWeaponDrawn.load();
+                    state.realWeaponEquipped = ConditionSystem::IsRealWeaponEquipped();
+                    state.energyFault = fault.IsEnergyFault();
+                    state.overheated = fault.IsOverheated();
+                    state.weaponHeat = fault.weaponHeat;
+                    state.weaponDurability = ConditionSystem::GetEquippedWeaponDurabilityPercent();
+                    state.unjamProgress = ConditionSystem::g_unjamProgress.load();
+                    return state;
+                }
+            };
+            if (!messaging->Dispatch(
+                    route.messageType,
+                    &animationInterface,
+                    sizeof(animationInterface),
+                    route.receiver)) {
+                REX::WARN("[AnimationAPI] Failed to respond to requester '{}'.", a_msg->sender);
+            } else {
+                REX::INFO("[AnimationAPI] Provided interface v{} to '{}'.", animationInterface.version, a_msg->sender);
+            }
+        }
+    }
+}
+
 void OnF4SEMessage(F4SE::MessagingInterface::Message* a_msg) {
     if (!a_msg) return;
 
@@ -110,24 +120,6 @@ void OnF4SEMessage(F4SE::MessagingInterface::Message* a_msg) {
 
     if (a_msg->type == F4SE::MessagingInterface::kPostLoad) {
         ConditionSystem::OARIntegration::TryRegister();
-        REX::INFO("[CSF-BootDiag] IIF provider registration begin");
-        static ItemUICardLayout layout = LoadItemUICardLayout();
-        IIF_API::CPPCardRegistration reg;
-        reg.id = "CND";
-        reg.defaultPriority = layout.priority;
-        reg.defaultAnchorTarget = layout.anchorTarget.c_str();
-        reg.defaultAnchorMode = layout.anchorMode.c_str();
-        reg.fallbackAnchorTarget = layout.fallbackAnchorTarget.c_str();
-        reg.fallbackAnchorMode = layout.fallbackAnchorMode.c_str();
-
-        IIF_API::ProviderConfig cfg;
-        cfg.cards = { reg };
-        cfg.damageModifier = ConditionSystem::Hooks::OnCombatDamageCalculate;
-        cfg.armorModifier = ConditionSystem::Hooks::OnCombatArmorCalculate;
-
-        IIF_API::RegisterCardProvider(F4SE::GetMessagingInterface(), ConditionSystem::Hooks::OnIIFMessage_CND, cfg);
-        REX::INFO("[CSF-BootDiag] IIF provider registration end");
-        REX::INFO("[IIF-Link] CND and combat interceptors registered safely at kPostLoad.");
     }
     else if (a_msg->type == F4SE::MessagingInterface::kPostPostLoad) {
         // Retry for load orders where OAR finishes loading after kPostLoad.
@@ -138,57 +130,29 @@ void OnF4SEMessage(F4SE::MessagingInterface::Message* a_msg) {
         if (!g_profilesLoadedAtGameDataReady) {
             REX::INFO("[CSF-BootDiag] GameDataReady was not observed; loading profiles at GameLoaded fallback");
             ConditionSystem::LoadAllProfiles();
+            ConditionSystem::RegisterFrameworkWeaponWear();
+            ConditionSystem::Hooks::RegisterValueModifier();
+            ConditionSystem::FusionHudCondition::Register();
+            ConditionSystem::FusionSettings::Register();
+            ConditionSystem::Hooks::RegisterFusionDamageModifiers();
         } else {
             REX::INFO("[CSF-BootDiag] Profiles already loaded at GameDataReady; skipping duplicate GameLoaded load");
         }
         REX::INFO("[CSF-BootDiag] InstallSingletons begin");
-        ConditionSystem::Hooks::InstallSingletons();
+        if (!ConditionSystem::Hooks::InstallSingletons()) {
+            REX::WARN("[CSF] Input interception could not be installed for this session.");
+        }
         REX::INFO("[CSF-BootDiag] GameLoaded setup end");
     }
-    else if (a_msg->type == ConditionSystem::DurabilityAPI::kMessage_RequestInterface) {
-        static ConditionSystem::DurabilityAPI::Interface s_apiInterface = {
-            1,
-            [](RE::TESBoundObject* obj, RE::BGSInventoryItem::Stack* stack) -> float {
-                return ConditionSystem::DurabilityAPI::GetStackHealthPercent(obj, stack);
-            }
-        };
-        if (auto msg = F4SE::GetMessagingInterface()) {
-            msg->Dispatch(
-                ConditionSystem::DurabilityAPI::kMessage_ProvideInterface,
-                &s_apiInterface,
-                sizeof(s_apiInterface),
-                "ConditionSystemFramework");
-            REX::INFO("[DurabilityAPI] Provided Durability interface to requester (v{})", s_apiInterface.version);
-        }
-    }
-    else if (a_msg->type == ConditionSystem::AnimationAPI::kMessage_RequestInterface) {
-        static ConditionSystem::AnimationAPI::Interface s_animationInterface = {
-            ConditionSystem::AnimationAPI::kVersion,
-            []() -> ConditionSystem::AnimationAPI::State {
-                ConditionSystem::AnimationAPI::State state;
-                const auto fault = ConditionSystem::GetWeaponFaultSnapshot();
-                state.weaponJammed = fault.IsWeaponJammed();
-                state.unjamming = ConditionSystem::g_isUnjamming.load();
-                state.weaponDrawn = ConditionSystem::g_isWeaponDrawn.load();
-                state.realWeaponEquipped = ConditionSystem::IsRealWeaponEquipped();
-                state.energyFault = fault.IsEnergyFault();
-                state.overheated = fault.IsOverheated();
-                state.weaponHeat = fault.weaponHeat;
-                state.weaponDurability = ConditionSystem::GetEquippedWeaponDurabilityPercent();
-                state.unjamProgress = ConditionSystem::g_unjamProgress.load();
-                return state;
-            }
-        };
-        if (auto msg = F4SE::GetMessagingInterface()) {
-            msg->Dispatch(
-                ConditionSystem::AnimationAPI::kMessage_ProvideInterface,
-                &s_animationInterface,
-                sizeof(s_animationInterface),
-                "ConditionSystemFramework");
-            REX::INFO("[AnimationAPI] Provided CSF animation state interface (v{})", s_animationInterface.version);
-        }
-    }
     else if (a_msg->type == F4SE::MessagingInterface::kGameDataReady) {
+        // F4SE encodes this boolean in the pointer value itself (nullptr=false,
+        // non-null=true); it is not a pointer to a bool payload.
+        const bool dataReady = static_cast<bool>(a_msg->data);
+        if (!dataReady) {
+            REX::INFO("[CSF-BootDiag] GameDataReady(false); waiting for loaded plugin/form data.");
+        } else if (g_profilesLoadedAtGameDataReady) {
+            REX::INFO("[CSF-BootDiag] Duplicate GameDataReady(true); profile load already completed.");
+        } else {
         // DataHandler and loaded plugins are available here.  Classification
         // rules resolve their FormID Lists at load time, so do not defer this
         // to kGameLoaded: that notification is not delivered on every startup
@@ -196,26 +160,26 @@ void OnF4SEMessage(F4SE::MessagingInterface::Message* a_msg) {
         REX::INFO("[CSF-BootDiag] Profile load at GameDataReady begin");
         ConditionSystem::LoadAllProfiles();
         g_profilesLoadedAtGameDataReady = true;
+        ConditionSystem::RegisterFrameworkWeaponWear();
+        ConditionSystem::Hooks::RegisterValueModifier();
+        ConditionSystem::FusionHudCondition::Register();
+        ConditionSystem::FusionSettings::Register();
+        ConditionSystem::Hooks::RegisterFusionDamageModifiers();
         REX::INFO("[CSF-BootDiag] Profile load at GameDataReady end");
-        REX::INFO("[CSF-BootDiag] Prisma init begin");
-        if (ConditionSystem::g_mcmSettings.usePrismaUI.load()) {
-            ConditionSystem::ConditionUI::InitializePrisma();
         }
-        REX::INFO("[CSF-BootDiag] Prisma init end");
     }
     else if (a_msg->type == F4SE::MessagingInterface::kPostLoadGame || a_msg->type == F4SE::MessagingInterface::kNewGame) {
+        if (a_msg->type == F4SE::MessagingInterface::kNewGame) {
+            ConditionSystem::CancelFullUnjam();
+        } else {
+            ConditionSystem::ResetLegacyConditionStorage();
+        }
         REX::INFO("[CSF-BootDiag] Save/NewGame setup begin hooksInstalled={}", g_hooksInstalled ? 1 : 0);
         if (!g_hooksInstalled) {
             REX::INFO("[CSF-BootDiag] RegisterEvents begin");
             ConditionSystem::RegisterEvents();
             REX::INFO("[CSF-BootDiag] Workbench cache begin");
             ConditionSystem::Workbench::InitializeRecipeCache();
-            REX::INFO("[CSF-BootDiag] RegisterMenu begin");
-            ConditionSystem::ConditionUI::RegisterMenu();
-            REX::INFO("[CSF-BootDiag] CreatePrismaView initial begin");
-            if (ConditionSystem::g_mcmSettings.usePrismaUI.load()) {
-                ConditionSystem::ConditionUI::CreatePrismaView();
-            }
             REX::INFO("[CSF-BootDiag] MenuOpenClose sink begin");
             ConditionSystem::SettingsManager::GetSingleton()->InstallHook();
             REX::INFO("[CSF-BootDiag] Settings load begin");
@@ -224,12 +188,6 @@ void OnF4SEMessage(F4SE::MessagingInterface::Message* a_msg) {
             ConditionSystem::Repair::RegisterEquipEventSink();
             g_hooksInstalled = true;
         }
-        REX::INFO("[CSF-BootDiag] CreatePrismaView refresh begin");
-        if (ConditionSystem::g_mcmSettings.usePrismaUI.load()) {
-            ConditionSystem::ConditionUI::CreatePrismaView();
-        }
-        REX::INFO("[CSF-BootDiag] OpenMenu begin");
-        ConditionSystem::ConditionUI::OpenMenu();
 
         if (auto task = F4SE::GetTaskInterface()) {
             task->AddTask([]() {
@@ -268,10 +226,19 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Query(const F4SE::Query
 }
 
 extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(const F4SE::LoadInterface* a_f4se) {
-    static std::once_flag once;	std::call_once(once, [&]() {
+    static std::once_flag once;
+    static bool loadSucceeded = false;
+    std::call_once(once, [&]() {
         OGSupport::Init(a_f4se);
+        if (!fusionframework::require::Check(PLUGIN_NAME, { fusionframework::require::kFramework }).empty()) {
+            loadSucceeded = true;  // Keep the F4SE listener that reports the missing dependency.
+            return;
+        }
         REL::GetTrampoline().create(1024);
-        ConditionSystem::Hooks::InstallAll();
+        if (!ConditionSystem::Hooks::InstallAll()) {
+            REX::ERROR("[CSF] Required runtime hooks failed; rejecting plugin load.");
+            return;
+        }
 
         std::atexit(OnGameExit);
 
@@ -280,15 +247,18 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(const F4SE::LoadIn
 
         auto serialization = F4SE::GetSerializationInterface();
         if (serialization) {
-            serialization->SetUniqueID('CNDS');
-            serialization->SetRevertCallback(ConditionSystem::OnRevert);
-            serialization->SetSaveCallback(ConditionSystem::OnSave);
-            serialization->SetLoadCallback(ConditionSystem::OnLoad);
+            ConditionSystem::RegisterSerialization(serialization);
         }
 
         if (auto msg = F4SE::GetMessagingInterface()) {
-            msg->RegisterListener(OnF4SEMessage);
+            if (!msg->RegisterListener(OnF4SEMessage)) {
+                REX::ERROR("[CSF] Failed to register F4SE lifecycle message listener.");
+            }
+            if (!msg->RegisterListener(OnConditionAPIMessage, std::string_view{})) {
+                REX::ERROR("[CSF] Failed to register external API message listener.");
+            }
         }
-        });
-    return true;
+        loadSucceeded = true;
+    });
+    return loadSucceeded;
 }

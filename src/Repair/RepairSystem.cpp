@@ -1,5 +1,11 @@
 #include "pch.h"
+#include <fusionframework/Condition.h>
+#include <fusionhud/Abi.h>
 #include "RepairSystem.h"
+#include "../FusionHudCondition.h"
+#include "RepairName.h"
+#include "QuickRepair.h"
+#include <fusionframework/Translations.h>
 #include "../ConditionCore.h"
 #include "../ConditionUI.h"
 #include "../ProfileManager.h" 
@@ -35,8 +41,6 @@ namespace ConditionSystem::Repair
         std::uint32_t stackIndex{ 0xFFFFFFFFu };
         bool isWeapon{ false };
         bool isKit{ false };
-        float kitRepairAmount{ 0.0f };
-        float kitMaxLimit{ 1.0f };
     };
 
     std::shared_mutex g_ledgerMutex;
@@ -53,32 +57,6 @@ namespace ConditionSystem::Repair
 
     std::vector<ConditionSystem::RepairKitProfile> g_repairKitProfiles;
     std::shared_mutex g_kitMutex;
-
-    static float GetArmorRepairPreviewMultiplier(float a_durability)
-    {
-        if (a_durability < 0.5f) return std::max(0.0f, a_durability * 2.0f);
-        if (a_durability > 1.0f) return 1.0f + 0.2f * (a_durability - 1.0f);
-        return 1.0f;
-    }
-
-    static float GetValueRepairPreviewMultiplier(float a_durability)
-    {
-        if (a_durability > 1.0f) return 1.0f + 0.2f * (a_durability - 1.0f);
-        return std::max(0.0f, a_durability);
-    }
-
-    static float GetArmorBaseResistance(RE::BGSInventoryItem* a_item, RE::BGSInventoryItem::Stack* a_stack)
-    {
-        if (!a_item || !a_item->object || !a_item->object->Is(RE::ENUM_FORM_ID::kARMO)) return 0.0f;
-        RE::BSScrapArray<RE::BSTTuple<std::uint32_t, float>> resistValues;
-        RE::PipboyInventoryUtils::FillResistTypeInfo(*a_item, a_stack, resistValues, 1.0f);
-
-        float total = 0.0f;
-        for (const auto& res : resistValues) {
-            total += res.second;
-        }
-        return total;
-    }
 
     static std::uint32_t GetStackIndex(RE::BGSInventoryItem* a_item, RE::BGSInventoryItem::Stack* a_stack)
     {
@@ -141,135 +119,10 @@ namespace ConditionSystem::Repair
         }
     }
 
-    static RE::BGSInventoryItem::Stack* ResolveSelectedStack(RE::BGSInventoryItem& a_item, bool a_isEquipped, std::uint32_t a_exactStackIndex, bool a_stackIndexMode)
+    static std::string LocalizedName(const char* name)
     {
-        RE::BGSInventoryItem::Stack* stack = nullptr;
-
-        if (a_stackIndexMode) {
-            stack = GetStackByIndexSafe(a_item, a_exactStackIndex);
-        }
-        else if (a_exactStackIndex > 0) {
-            stack = a_item.GetStackByID(a_exactStackIndex);
-        }
-        if (!stack) {
-            for (auto s = a_item.stackData.get(); s; s = s->nextStack.get()) {
-                if (s->IsEquipped() == a_isEquipped) {
-                    stack = s;
-                    break;
-                }
-            }
-        }
-        if (!stack) {
-            for (auto s = a_item.stackData.get(); s; s = s->nextStack.get()) {
-                if (s->IsEquipped() != a_isEquipped) {
-                    stack = s;
-                    break;
-                }
-            }
-        }
-
-        return stack ? stack : a_item.stackData.get();
-    }
-
-    static float GetBaseValue(RE::BGSInventoryItem* a_item, RE::BGSInventoryItem::Stack* a_stack)
-    {
-        if (!a_item || !a_item->object) return 0.0f;
-
-        RE::TBO_InstanceData* instanceData = nullptr;
-        std::uint32_t stackIndex = GetStackIndex(a_item, a_stack);
-        if (stackIndex != 0xFFFFFFFFu) {
-            instanceData = a_item->GetInstanceData(stackIndex);
-        }
-
-        std::uint32_t value = RE::TESValueForm::GetFormValue(a_item->object, instanceData);
-        if (value == 0 && instanceData) {
-            std::int32_t instanceValue = instanceData->GetValue();
-            if (instanceValue > 0) value = static_cast<std::uint32_t>(instanceValue);
-        }
-        if (value == 0) {
-            auto valueForm = a_item->object->As<RE::TESValueForm>();
-            if (valueForm && valueForm->value > 0) value = static_cast<std::uint32_t>(valueForm->value);
-        }
-
-        return static_cast<float>(value);
-    }
-
-    static std::string BuildRepairPreviewStats(RE::BGSInventoryItem* a_item, RE::BGSInventoryItem::Stack* a_stack, bool a_isWeapon, float a_currentPct, float a_repairedPct)
-    {
-        if (!a_item || !a_item->object) return "";
-
-        std::ostringstream ss;
-        ss << std::fixed << std::setprecision(1);
-
-        if (a_isWeapon && g_mcmSettings.weaponConditionAffectsDamage.load()) {
-            auto weapon = a_item->object->As<RE::TESObjectWEAP>();
-            float baseDamage = weapon ? static_cast<float>(weapon->weaponData.attackDamage) : 0.0f;
-            float currentDamage = baseDamage * ConditionSystem::GetWeaponDegradationMultiplier(a_currentPct);
-            float repairedDamage = baseDamage * ConditionSystem::GetWeaponDegradationMultiplier(a_repairedPct);
-            ss << "DMG:" << currentDamage << ":" << repairedDamage;
-        }
-        else if (!a_isWeapon && g_mcmSettings.armorConditionAffectsResistance.load()) {
-            float baseResist = GetArmorBaseResistance(a_item, a_stack);
-            float currentResist = baseResist * GetArmorRepairPreviewMultiplier(a_currentPct);
-            float repairedResist = baseResist * GetArmorRepairPreviewMultiplier(a_repairedPct);
-            ss << "DR:" << currentResist << ":" << repairedResist;
-        }
-
-        bool valueAffected = (a_isWeapon && g_mcmSettings.weaponConditionAffectsValue.load()) ||
-                             (!a_isWeapon && g_mcmSettings.armorConditionAffectsValue.load());
-        if (valueAffected) {
-            float baseValue = GetBaseValue(a_item, a_stack);
-            float currentValue = baseValue * GetValueRepairPreviewMultiplier(a_currentPct);
-            float repairedValue = baseValue * GetValueRepairPreviewMultiplier(a_repairedPct);
-            if (ss.tellp() > 0) ss << ",";
-            ss << "VAL:" << currentValue << ":" << repairedValue;
-        }
-
-        return ss.str();
-    }
-
-    static std::string BuildStackUiMeta(RE::BGSInventoryItem::Stack* a_stack)
-    {
-        bool favorite = false;
-        bool legendary = false;
-        if (a_stack && a_stack->extra) {
-            favorite = a_stack->extra->IsFavorite();
-            legendary = a_stack->extra->GetLegendaryMod() != nullptr;
-        }
-
-        return std::string("META:F") + (favorite ? "1" : "0") +
-            ":L" + (legendary ? "1" : "0") +
-            ":P" + (g_mcmSettings.confirmConsumeFavoriteMaterial.load() ? "1" : "0") +
-            ":G" + (g_mcmSettings.confirmConsumeLegendaryMaterial.load() ? "1" : "0");
-    }
-
-    static std::pair<float, float> GetRepairThresholdPcts(RE::TESBoundObject* a_obj)
-    {
-        if (!a_obj) return { -1.0f, -1.0f };
-
-        auto flags = ConditionSystem::GetItemFlags(a_obj);
-        if (!flags.enableDurabilitySystem) return { -1.0f, -1.0f };
-
-        if (a_obj->Is(RE::ENUM_FORM_ID::kARMO) && g_mcmSettings.armorConditionAffectsResistance.load()) {
-            return { 0.5f, -1.0f };
-        }
-        if (a_obj->Is(RE::ENUM_FORM_ID::kWEAP) && g_mcmSettings.weaponConditionAffectsDamage.load()) {
-            return { g_mcmSettings.penaltyThreshold.load(), -1.0f };
-        }
-
-        return { -1.0f, -1.0f };
-    }
-
-    std::string CleanForMatch(const std::string& in) {
-        std::string out; bool inHtml = false;
-        for (char c : in) {
-            if (c == '<') { inHtml = true; continue; }
-            if (c == '>') { inHtml = false; continue; }
-            if (inHtml || (c > 0 && c <= 32)) continue;
-            if (c >= 'A' && c <= 'Z') out += static_cast<char>(c + 32);
-            else out += c;
-        }
-        return out;
+        if (!name || !*name) return LOC("$CSF_UnnamedItem");
+        return *name == '$' ? LOC(name) : std::string(name);
     }
 
     std::string GetSafeName(RE::TESBoundObject* a_obj, RE::BGSInventoryItem::Stack* a_stack) {
@@ -282,13 +135,13 @@ namespace ConditionSystem::Repair
                 if (textData) a_stack->extra->AddExtra(textData);
             }
             if (textData) {
-                if (textData->displayName.c_str() && strlen(textData->displayName.c_str()) > 0) return textData->displayName.c_str();
+                if (textData->displayName.c_str() && strlen(textData->displayName.c_str()) > 0) return LocalizedName(textData->displayName.c_str());
                 auto dynName = textData->GetDisplayName(a_obj);
-                if (dynName.c_str() && strlen(dynName.c_str()) > 0) return dynName.c_str();
+                if (dynName.c_str() && strlen(dynName.c_str()) > 0) return LocalizedName(dynName.c_str());
             }
         }
         auto fullNameObj = a_obj->As<RE::TESFullName>();
-        if (fullNameObj && fullNameObj->GetFullName()) return fullNameObj->GetFullName();
+        if (fullNameObj && fullNameObj->GetFullName()) return LocalizedName(fullNameObj->GetFullName());
         return LOC("$CSF_UnnamedItem");
     }
 
@@ -318,43 +171,16 @@ namespace ConditionSystem::Repair
         return data;
     }
 
-    bool LockHoveredTarget(std::uint32_t a_formID, bool a_isEquipped, std::uint32_t a_exactStackIndex, bool a_stackIndexMode) {
-        g_lockedTargetObject.store(nullptr);
-        g_lockedTargetStack.store(nullptr);
-        auto player = RE::PlayerCharacter::GetSingleton();
-        if (!player || !player->inventoryList || a_formID == 0) return false;
-
-        RE::TESForm* rawForm = RE::TESForm::GetFormByID(a_formID);
-        if (!rawForm) return false;
-        RE::TESBoundObject* engineObj = rawForm->As<RE::TESBoundObject>();
-        if (!engineObj) return false;
-
-        RE::TESBoundObject* bestObj = nullptr;
-        RE::BGSInventoryItem::Stack* bestStack = nullptr;
-
-        for (auto& item : player->inventoryList->data) {
-            if (item.object == engineObj) {
-                bestObj = item.object;
-                bestStack = ResolveSelectedStack(item, a_isEquipped, a_exactStackIndex, a_stackIndexMode);
-                break;
-            }
-        }
-
-        if (bestObj && bestStack) {
-            if (!::ConditionSystem::ShouldShowDurability(bestObj)) return false;
-
-            auto flags = ::ConditionSystem::GetItemFlags(bestObj);
-            if (!flags.enableDurabilitySystem) return false;
-
-            auto hExtra = bestStack->extra ? bestStack->extra->GetByType<RE::ExtraHealth>() : nullptr;
-            if (!bestStack->extra || !bestStack->extra->GetByType<RE::ExtraInstanceData>() || !hExtra || hExtra->health > ENGINE_DEFAULT_HEALTH_THRESHOLD) {
-                ConditionSystem::WakeUpAndRandomizeSingleStack(bestObj, bestStack, true);
-            }
-            g_lockedTargetObject.store(bestObj);
-            g_lockedTargetStack.store(bestStack);
-            return true;
-        }
-        return false;
+    bool ApplyRepairKitProfile(RE::Actor* a_actor, const ConditionSystem::RepairKitProfile& a_profile)
+    {
+        if (!a_actor || !a_profile.isValid || (!a_profile.canRepairWeapon && !a_profile.canRepairArmor)) return false;
+        const auto amount = CalculateRepairAmount(a_profile);
+        bool repaired = false;
+        if (a_profile.canRepairWeapon)
+            repaired |= RepairEquippedWeaponLogic(a_actor, amount, a_profile.maxConditionLimit);
+        if (a_profile.canRepairArmor)
+            repaired |= SmartCascadeArmorRepair(a_actor, amount, a_profile.maxConditionLimit);
+        return repaired;
     }
 
     void ProcessPendingDeletions() {
@@ -393,11 +219,12 @@ namespace ConditionSystem::Repair
         }
     }
 
-    static void EnsureRepairCondition(RE::TESBoundObject* a_object, RE::BGSInventoryItem::Stack* a_stack)
+    static void EnsureRepairCondition(RE::Actor* a_owner, RE::TESBoundObject* a_object,
+        RE::BGSInventoryItem::Stack* a_stack)
     {
         // The initializer itself preserves every existing CSF condition and
         // only initializes missing health or the engine's default sentinel.
-        ConditionSystem::WakeUpAndRandomizeSingleStack(a_object, a_stack, false);
+        ConditionSystem::WakeUpAndRandomizeSingleStack(a_object, a_stack, false, a_owner);
     }
 
     bool RepairEquippedWeaponLogic(RE::Actor* a_actor, RepairAmountData a_amount, float a_materialLimit) {
@@ -411,12 +238,12 @@ namespace ConditionSystem::Repair
 
                 for (auto stack = item.stackData.get(); stack; stack = stack->nextStack.get()) {
                     if (!stack->IsEquipped()) continue;
-                    EnsureRepairCondition(item.object, stack);
+                    EnsureRepairCondition(a_actor, item.object, stack);
                     if (stack->extra) {
                         auto healthExtra = stack->extra->GetByType<RE::ExtraHealth>();
                         float realPct = 1.0f;
-                        if (healthExtra && healthExtra->health < ConditionSystem::ENGINE_DEFAULT_HEALTH_THRESHOLD) {
-                            realPct = ConditionSystem::GetDecompressedPct(item.object, healthExtra->health);
+                        if (healthExtra) {
+                            realPct = ConditionSystem::NormalizeCondition(item.object, healthExtra->health);
                         }
 
                         float finalMaxLimit = ConditionSystem::GetRepairKitLimit(a_materialLimit);
@@ -435,13 +262,13 @@ namespace ConditionSystem::Repair
 
                             float currentPts = std::round(newTotal * maxDura);
                             float alignedPercent = currentPts / maxDura;
-
-                            stack->extra->SetHealthPerc(ConditionSystem::GetCompressedPct(item.object, alignedPercent)); // 修正为 SetHealthPerc
+                            const auto identity = ConditionSystem::BuildWeaponInstanceIdentity(item.object->As<RE::TESObjectWEAP>(), stack);
+                            if (!ConditionSystem::WriteConditionToFramework(*a_actor, item.object, stack,
+                                    ConditionSystem::NormalizeCondition(item.object, alignedPercent))) continue;
                             repaired = true;
 
                             float jamThreshold = ConditionSystem::g_mcmSettings.jamThreshold.load();
                             if (alignedPercent > jamThreshold) {
-                                const auto identity = ConditionSystem::BuildWeaponInstanceIdentity(item.object->As<RE::TESObjectWEAP>(), stack);
                                 if (ConditionSystem::ClearWeaponFault(identity)) {
                                     ConditionSystem::ConditionUI::ShowUnjammingUI(false);
                                 }
@@ -471,12 +298,12 @@ namespace ConditionSystem::Repair
                     bool isEffectivelyEquipped = stack->IsEquipped() || stack->flags.any(RE::BGSInventoryItem::Stack::Flag::kInvShouldEquip); // Flags -> Flag
 
                     if (!isEffectivelyEquipped) continue;
-                    EnsureRepairCondition(item.object, stack);
+                    EnsureRepairCondition(a_actor, item.object, stack);
                     if (stack->extra) {
                         auto hExtra = stack->extra->GetByType<RE::ExtraHealth>();
                         float realPct = 1.0f;
-                        if (hExtra && hExtra->health < ConditionSystem::ENGINE_DEFAULT_HEALTH_THRESHOLD) {
-                            realPct = ConditionSystem::GetDecompressedPct(item.object, hExtra->health);
+                        if (hExtra) {
+                            realPct = ConditionSystem::NormalizeCondition(item.object, hExtra->health);
                         }
 
                         float finalMaxLimit = ConditionSystem::GetRepairKitLimit(a_materialLimit);
@@ -490,6 +317,7 @@ namespace ConditionSystem::Repair
         }
         if (armorStacks.empty()) return false;
 
+        bool repaired = false;
         if (a_amount.isFlatPoints) {
             float poolPoints = a_amount.value;
             while (poolPoints > 0.001f && !armorStacks.empty()) {
@@ -510,13 +338,17 @@ namespace ConditionSystem::Repair
                 float ptsToApply = (std::min)(poolPoints, missingPts);
                 float pctToApply = ptsToApply / maxDura;
 
-                lowest.totalHealth += pctToApply;
-                poolPoints -= ptsToApply;
-
-                float currentPts = std::round(lowest.totalHealth * maxDura);
+                const float newTotal = lowest.totalHealth + pctToApply;
+                float currentPts = std::round(newTotal * maxDura);
                 float alignedPercent = currentPts / maxDura;
-
-                lowest.stack->extra->SetHealthPerc(ConditionSystem::GetCompressedPct(lowest.obj, alignedPercent)); // 修正为 SetHealthPerc
+                if (!ConditionSystem::WriteConditionToFramework(*a_actor, lowest.obj, lowest.stack,
+                        ConditionSystem::NormalizeCondition(lowest.obj, alignedPercent))) {
+                    armorStacks.erase(armorStacks.begin());
+                    continue;
+                }
+                lowest.totalHealth = alignedPercent;
+                poolPoints -= ptsToApply;
+                repaired = true;
 
                 if (alignedPercent >= finalMaxLimit - 0.001f) armorStacks.erase(armorStacks.begin());
             }
@@ -541,17 +373,21 @@ namespace ConditionSystem::Repair
                     continue;
                 }
 
-                lowest.totalHealth += toApply;
-                a_repairPool -= toApply;
-
-                float currentPts = std::round(lowest.totalHealth * maxDura);
+                const float newTotal = lowest.totalHealth + toApply;
+                float currentPts = std::round(newTotal * maxDura);
                 float alignedPercent = currentPts / maxDura;
-
-                lowest.stack->extra->SetHealthPerc(ConditionSystem::GetCompressedPct(lowest.obj, alignedPercent)); // 修正为 SetHealthPerc
+                if (!ConditionSystem::WriteConditionToFramework(*a_actor, lowest.obj, lowest.stack,
+                        ConditionSystem::NormalizeCondition(lowest.obj, alignedPercent))) {
+                    armorStacks.erase(armorStacks.begin());
+                    continue;
+                }
+                lowest.totalHealth = alignedPercent;
+                a_repairPool -= toApply;
+                repaired = true;
                 if (alignedPercent >= finalMaxLimit - 0.001f) armorStacks.erase(armorStacks.begin());
             }
         }
-        return true;
+        return repaired;
     }
 
     class RepairKitEquipSink : public RE::BSTEventSink<RE::ActorEquipManagerEvent::Event>
@@ -602,11 +438,7 @@ namespace ConditionSystem::Repair
                 if (boundObj) {
                     auto profile = GetRepairKitProfile(boundObj);
                     if (profile.isValid) {
-                        RepairAmountData amount = CalculateRepairAmount(profile);
-                        bool didRepair = false;
-
-                        if (profile.canRepairWeapon) didRepair |= RepairEquippedWeaponLogic(player, amount, profile.maxConditionLimit);
-                        if (profile.canRepairArmor) didRepair |= SmartCascadeArmorRepair(player, amount, profile.maxConditionLimit);
+                        const bool didRepair = ApplyRepairKitProfile(player, profile);
 
                         if (didRepair) {
                             RE::SendHUDMessage::ShowHUDMessage("$CSF_ToolRepairDone", "UIPipBoySDCardEquip", true, true);
@@ -639,11 +471,6 @@ namespace ConditionSystem::Repair
         if (source) source->RegisterSink(&g_equipEventSink);
     }
 
-    uint32_t GetPipboyColor() {
-        auto r = RE::GetINISetting("fPipboyEffectColorR:Pipboy"); auto g = RE::GetINISetting("fPipboyEffectColorG:Pipboy"); auto b = RE::GetINISetting("fPipboyEffectColorB:Pipboy");
-        return (static_cast<uint8_t>((r ? r->GetFloat() : 0.09f) * 255) << 16) | (static_cast<uint8_t>((g ? g->GetFloat() : 1.0f) * 255) << 8) | static_cast<uint8_t>((b ? b->GetFloat() : 0.09f) * 255);
-    }
-
     uint32_t GetHudColor() {
         const auto readChannel = [](std::string_view a_name, std::int32_t a_fallback) {
             const auto setting = RE::GetINISetting(a_name);
@@ -656,80 +483,101 @@ namespace ConditionSystem::Repair
                readChannel("iHUDColorB:Interface", 21);
     }
 
-    std::string BuildJuryStatsUiConfigString() {
-        std::ostringstream ss;
-        ss << g_mcmSettings.juryStatsOffsetX.load() << ';'
-           << g_mcmSettings.juryStatsOffsetY.load() << ';'
-           << std::clamp(g_mcmSettings.juryStatsRowSpacing.load(), 84.0f, 110.0f) << ';'
-           << std::clamp(g_mcmSettings.juryStatsColorMode.load(), 0, 1);
-        return ss.str();
+    namespace
+    {
+        constexpr char kFusionRepairProvider[] = "ConditionSystemFramework";
+
+        struct FusionRepairChoice {
+            std::uint16_t id;
+            std::string name;
+            float condition;
+            float after;
+            RE::BSTSmartPointer<RE::BGSInventoryItem::Stack> donor;
+        };
+
+        struct FusionRepairList {
+            std::string title;
+            float before{};
+            float limit{};
+            std::vector<FusionRepairChoice> choices;
+        };
+
+        const FUSIONHUD_Api* fusionRepairHost{};
+        std::uint64_t fusionRepairRevision{};
+        FusionRepairList fusionRepairList;
+        std::optional<std::uint16_t> protectedChoice;
+        bool fusionRepairBusy{};
+        bool equippedRepair{};
+
+        const char* RepairSource() { return equippedRepair ? "hotkey" : "pipboy"; }
+
+        void ShowFusionRepair(bool rebuild = true, bool opening = false);
+        void CloseFusionRepair(bool hide);
     }
 
-    std::string GenerateLedgerDataString();
+    static float JuryRepairResult(float before, float added, float limit, float maximum)
+    {
+        if (!std::isfinite(before) || !std::isfinite(added) || !std::isfinite(limit) ||
+            !std::isfinite(maximum) || maximum <= 0.0f || added <= 0.0f || limit <= before) return before;
 
-    void QueueJuryRiggingMenuRefresh(bool a_isRefresh) {
-        std::thread([a_isRefresh]() {
-            std::this_thread::sleep_for(std::chrono::milliseconds(50));
-            if (auto task = F4SE::GetTaskInterface()) {
-                task->AddTask([a_isRefresh]() {
-                    auto ui = RE::UI::GetSingleton(); auto pip = ui ? ui->GetMenu("PipboyMenu") : nullptr;
-                    if (pip && pip->uiMovie) {
-                        std::string newData = GenerateLedgerDataString();
-                        std::string uiConfig = BuildJuryStatsUiConfigString();
-                        Scaleform::GFx::Value args[5]; args[0] = newData.c_str(); args[1] = a_isRefresh; args[2] = static_cast<double>(GetPipboyColor()); args[3] = ""; args[4] = uiConfig.c_str();
-                        pip->uiMovie->Invoke("root.ReceiveJuryRiggingData", nullptr, args, 5);
-                    }
-                    });
-            }
-            }).detach();
+        const float proposed = before + added;
+        if (proposed >= limit) return limit;
+        const float rounded = std::round(proposed * maximum) / maximum;
+        return std::clamp(rounded, before, limit);
     }
 
-    std::string GenerateLedgerDataString() {
-        if (!ConditionSystem::g_mcmSettings.enablePipboyJuryRepair.load()) return "";
+    static void NotifyJuryTargetChanged(RE::TESBoundObject* object)
+    {
+        auto* player = RE::PlayerCharacter::GetSingleton();
+        if (!player || !player->inventoryList) return;
+        for (auto& item : player->inventoryList->data) {
+            if (item.object != object) continue;
+            Workbench::NotifyInventoryItemChanged(&item);
+            return;
+        }
+    }
+
+    static void BuildFusionList(FusionRepairList& native) {
+        if (!ConditionSystem::g_mcmSettings.enablePipboyJuryRepair.load()) return;
 
         auto player = RE::PlayerCharacter::GetSingleton();
-        if (!player || !player->inventoryList) return "";
+        if (!player || !player->inventoryList) return;
 
         RE::BSAutoReadLock invLock{ player->inventoryList->rwLock };
 
         RE::TESBoundObject* targetObj = g_lockedTargetObject.load();
         RE::BGSInventoryItem::Stack* targetStack = g_lockedTargetStack.load();
-        if (!targetObj || !targetStack) return "";
+        if (!targetObj || !targetStack) return;
 
         RE::BGSInventoryItem* targetItem = nullptr;
         for (auto& item : player->inventoryList->data) { if (item.object == targetObj) { targetItem = &item; break; } }
-        if (!targetItem) return "";
+        if (!targetItem) return;
 
-        bool stackStillValid = false; RE::BGSInventoryItem::Stack* fallbackStack = nullptr;
+        bool stackStillValid = false;
         for (auto s = targetItem->stackData.get(); s; s = s->nextStack.get()) {
-            if (!fallbackStack) fallbackStack = s;
             if (s == targetStack) { stackStillValid = true; break; }
         }
-        if (!stackStillValid) {
-            if (fallbackStack) { targetStack = fallbackStack; g_lockedTargetStack.store(targetStack); }
-            else return "";
-        }
+        if (!stackStillValid) return;
 
         bool isW = targetObj->Is(RE::ENUM_FORM_ID::kWEAP); // 修正为新版枚举
-        { std::unique_lock<std::shared_mutex> lock(g_ledgerMutex); g_sessionLedger.clear(); g_ledgerCounter = 1; g_sessionLedger[0] = { targetObj->GetFormID(), GetStackIndex(targetItem, targetStack), isW, false, 0.0f, 1.0f }; }
+        { std::unique_lock<std::shared_mutex> lock(g_ledgerMutex); g_sessionLedger.clear(); g_ledgerCounter = 1; g_sessionLedger[0] = { targetObj->GetFormID(), GetStackIndex(targetItem, targetStack), isW, false }; }
 
         float targetMax = ::ConditionSystem::GetEffectiveMaxDurability(
             targetObj, targetStack->extra ? targetStack->extra.get() : nullptr);
-        if (!std::isfinite(targetMax) || targetMax <= 0.0f) return "";
+        if (!std::isfinite(targetMax) || targetMax <= 0.0f) return;
 
         float targetTotalPct = 1.0f;
         if (targetStack->extra) {
             auto hExt = targetStack->extra->GetByType<RE::ExtraHealth>();
-            if (hExt && hExt->health < ConditionSystem::ENGINE_DEFAULT_HEALTH_THRESHOLD) targetTotalPct = ConditionSystem::GetDecompressedPct(targetObj, hExt->health);
+            if (hExt) targetTotalPct = ConditionSystem::NormalizeCondition(targetObj, hExt->health);
         }
 
-        float playerSkillLimit = ConditionSystem::GetJuryRepairLimit(targetObj, targetStack->extra.get());
-        std::string jrSkillStr = ConditionSystem::GetJuryRiggingSkillString(targetObj, targetStack->extra.get());
-        auto [thresholdPct, thresholdPct2] = GetRepairThresholdPcts(targetObj);
-
-        std::string res = "0:::" + GetSafeName(targetObj, targetStack) + ":::" + std::to_string(targetTotalPct) + ":::" + std::to_string(playerSkillLimit) + ":::" + jrSkillStr + ":::" + std::to_string(thresholdPct) + ":::" + std::to_string(thresholdPct2) + ":::" + BuildStackUiMeta(targetStack) + "@@@";
-
-        std::string kitStr = "", matStr = "";
+        {
+            native.title = GetSafeName(targetObj, targetStack);
+            native.before = targetTotalPct;
+            native.limit = GetJuryRepairLimit(targetObj, targetStack->extra.get());
+        }
+        const float juryLimit = native.limit;
         for (auto& item : player->inventoryList->data) {
             if (!item.object) continue;
 
@@ -755,18 +603,21 @@ namespace ConditionSystem::Repair
                         amtPct = targetMax > 0.0f ? (amtData.value / targetMax) : 0.0f;
                     }
 
-                    float finalMaxLimit = ConditionSystem::GetRepairKitLimit(kitProf.maxConditionLimit);
+                    const float finalMaxLimit = ConditionSystem::GetRepairKitLimit(kitProf.maxConditionLimit);
+                    if (amtPct > 0.0f) native.limit = (std::max)(native.limit, finalMaxLimit);
 
                     std::uint16_t sID;
-                    { std::unique_lock<std::shared_mutex> lock(g_ledgerMutex); sID = g_ledgerCounter++; g_sessionLedger[sID] = { item.object->GetFormID(), 0xFFFFFFFFu, isW, true, amtPct, kitProf.maxConditionLimit }; }
+                    { std::unique_lock<std::shared_mutex> lock(g_ledgerMutex); sID = g_ledgerCounter++; g_sessionLedger[sID] = { item.object->GetFormID(), 0xFFFFFFFFu, isW, true }; }
 
                     std::string displayKitName = GetSafeName(item.object, item.stackData.get());
 
-                    float previewPct = std::min(finalMaxLimit, targetTotalPct + amtPct);
-                    std::string previewStats = BuildRepairPreviewStats(targetItem, targetStack, isW, targetTotalPct, previewPct);
-                    if (!previewStats.empty()) previewStats += ",";
-                    previewStats += BuildStackUiMeta(item.stackData.get());
-                    kitStr += std::to_string(sID) + ":::" + displayKitName + " x" + std::to_string(realCount) + ":::" + std::to_string(amtPct) + ":::" + std::to_string(amtPct) + ":::" + std::to_string(finalMaxLimit) + ":::" + previewStats + ":::0|||";
+                    float previewPct = JuryRepairResult(targetTotalPct, amtPct, finalMaxLimit, targetMax);
+                    {
+                        if (amtPct > 0.0f && previewPct > targetTotalPct) {
+                            native.choices.push_back({sID, displayKitName + " x" + std::to_string(realCount), -1.0f, previewPct, {}});
+                        }
+                        continue;
+                    }
                 }
                 continue;
             }
@@ -801,7 +652,7 @@ namespace ConditionSystem::Repair
                     float mTotalPct = 1.0f;
                     if (s->extra) {
                         auto mExt = s->extra->GetByType<RE::ExtraHealth>();
-                        if (mExt && mExt->health < ConditionSystem::ENGINE_DEFAULT_HEALTH_THRESHOLD) mTotalPct = ConditionSystem::GetDecompressedPct(item.object, mExt->health);
+                        if (mExt) mTotalPct = ConditionSystem::NormalizeCondition(item.object, mExt->health);
                     }
                     if (mTotalPct <= 0.001f) continue;
 
@@ -813,26 +664,24 @@ namespace ConditionSystem::Repair
                     float add = (matMax * mTotalPct * efficiency) / targetMax;
                     if (add < 0.15f) add = 0.15f;
 
-                    float juryLimit = ConditionSystem::GetJuryRepairLimit(targetObj, targetStack->extra.get());
-                    std::uint16_t sID; { std::unique_lock<std::shared_mutex> lock(g_ledgerMutex); sID = g_ledgerCounter++; g_sessionLedger[sID] = { item.object->GetFormID(), GetStackIndex(&item, s), isW, false, 0.0f, juryLimit }; }
-                    float previewPct = std::min(juryLimit, targetTotalPct + add);
-                    std::string previewStats = BuildRepairPreviewStats(targetItem, targetStack, isW, targetTotalPct, previewPct);
-                    if (!previewStats.empty()) previewStats += ",";
-                    previewStats += BuildStackUiMeta(s);
-                    matStr += std::to_string(sID) + ":::" + materialName + ":::" + std::to_string(mTotalPct) + ":::" + std::to_string(add) + ":::" + std::to_string(juryLimit) + ":::" + previewStats + ":::" + (s->IsEquipped() ? "1" : "0") + "|||";
+                    std::uint16_t sID; { std::unique_lock<std::shared_mutex> lock(g_ledgerMutex); sID = g_ledgerCounter++; g_sessionLedger[sID] = { item.object->GetFormID(), GetStackIndex(&item, s), isW, false }; }
+                    float previewPct = JuryRepairResult(targetTotalPct, add, juryLimit, targetMax);
+                    {
+                        if (previewPct > targetTotalPct) {
+                            FusionRepairChoice choice{sID, std::move(materialName), mTotalPct, previewPct, {}};
+                            choice.donor.reset(s);
+                            native.choices.push_back(std::move(choice));
+                        }
+                        continue;
+                    }
                 }
             }
         }
-        if (!kitStr.empty()) kitStr.erase(kitStr.size() - 3); if (!matStr.empty()) matStr.erase(matStr.size() - 3);
-        return res + kitStr + "@@@" + matStr;
     }
 
-    std::string GetJuryRiggingDataString(std::uint16_t) { return GenerateLedgerDataString(); }
-    std::string GetJuryRiggingDataStringImpl(std::uint16_t, std::uint16_t) { return GenerateLedgerDataString(); }
 
-    void ExecuteJuryRiggingAsync(std::uint16_t a_m) {
-        LedgerEntry targetEntry, matEntry;
-        { std::unique_lock<std::shared_mutex> lock(g_ledgerMutex); if (g_sessionLedger.count(0) == 0 || g_sessionLedger.count(a_m) == 0) return; targetEntry = g_sessionLedger[0]; matEntry = g_sessionLedger[a_m]; g_sessionLedger.clear(); }
+    static void ApplyJuryRigging(const LedgerEntry& targetEntry, const LedgerEntry& matEntry,
+        const fusionframework::condition::EquipmentSelection& selected, const FusionRepairChoice& choice, float previewBefore) {
         RE::BGSInventoryItem* targetItem = nullptr;
         RE::BGSInventoryItem::Stack* tStack = nullptr;
         if (!ResolveLedgerEntry(targetEntry, targetItem, tStack) || !targetItem || !tStack) return;
@@ -840,59 +689,114 @@ namespace ConditionSystem::Repair
         RE::BGSInventoryItem* materialItem = nullptr;
         RE::BGSInventoryItem::Stack* mStack = nullptr;
         if (!ResolveLedgerEntry(matEntry, materialItem, mStack) || !materialItem) return;
-        if (!matEntry.isKit && !mStack) return;
+        if (!matEntry.isKit && (!mStack || mStack == tStack || mStack != choice.donor.get() || !mStack->count)) return;
+        auto* const targetObject = targetItem->object;
+        auto* const materialObject = materialItem->object;
+        auto* player = RE::PlayerCharacter::GetSingleton();
+        if (!player || selected.owner.get().get() != player || selected.object != targetObject || selected.stack.get() != tStack) return;
+        if (matEntry.isKit && materialObject == targetObject) return;
+        const auto materialCount = [player, materialObject]() {
+            std::uint32_t count{};
+            if (!player->inventoryList) return count;
+            for (auto& item : player->inventoryList->data) {
+                if (item.object != materialObject) continue;
+                for (auto* stack = item.stackData.get(); stack; stack = stack->nextStack.get()) count += stack->count;
+                break;
+            }
+            return count;
+        };
+        const auto countBefore = materialCount();
+        if (!countBefore) return;
 
         float tTotalPct = 1.0f;
         if (tStack->extra) {
             auto h = tStack->extra->GetByType<RE::ExtraHealth>();
-            if (h && h->health < ConditionSystem::ENGINE_DEFAULT_HEALTH_THRESHOLD) tTotalPct = ConditionSystem::GetDecompressedPct(targetItem->object, h->health);
+            if (h) tTotalPct = ConditionSystem::NormalizeCondition(targetItem->object, h->health);
         }
         
-        float added = matEntry.isKit ? matEntry.kitRepairAmount : 0.25f;
+        float added{};
+        float finalMaxLimit{};
         float tMax = ::ConditionSystem::GetEffectiveMaxDurability(
             targetItem->object, tStack->extra ? tStack->extra.get() : nullptr);
         if (!std::isfinite(tMax) || tMax <= 0.0f) return;
 
-        if (!matEntry.isKit) {
+        if (matEntry.isKit) {
+            const auto kit = GetRepairKitProfile(materialObject);
+            if (!kit.isValid || !(targetEntry.isWeapon ? kit.canRepairWeapon : kit.canRepairArmor)) return;
+            const auto amount = CalculateRepairAmount(kit);
+            added = amount.isFlatPoints ? amount.value / tMax : amount.value;
+            finalMaxLimit = GetRepairKitLimit(kit.maxConditionLimit);
+        } else {
+            finalMaxLimit = GetJuryRepairLimit(targetObject, tStack->extra.get());
             float mMax = ::ConditionSystem::GetEffectiveMaxDurability(
                 materialItem->object, mStack->extra ? mStack->extra.get() : nullptr);
             float mTotalPct = 1.0f;
             if (mStack->extra) {
                 auto hExtra = mStack->extra->GetByType<RE::ExtraHealth>();
-                if (hExtra && hExtra->health < ConditionSystem::ENGINE_DEFAULT_HEALTH_THRESHOLD) mTotalPct = ConditionSystem::GetDecompressedPct(materialItem->object, hExtra->health);
+                if (hExtra) mTotalPct = ConditionSystem::NormalizeCondition(materialItem->object, hExtra->health);
             }
 
+            if (mTotalPct != choice.condition || mTotalPct <= 0.001f) {
+                REX::INFO("[CSF][JuryMenu] R56 cancel=donor_changed form={:08X}", matEntry.objectFormID);
+                return;
+            }
             auto juryResult = ConditionSystem::EvaluateJuryRigging(targetItem->object, tStack->extra.get(), materialItem->object, mStack->extra.get());
+            if (!juryResult.allowed || !std::isfinite(mMax) || mMax <= 0.0f) return;
             float efficiency = juryResult.efficiencyMult;
 
             added = (mMax * mTotalPct * efficiency) / tMax;
             if (added < 0.15f) added = 0.15f;
         }
 
-        float finalMaxLimit = matEntry.isKit
-            ? ConditionSystem::GetRepairKitLimit(matEntry.kitMaxLimit)
-            : ConditionSystem::GetJuryRepairLimit(targetItem->object, tStack->extra.get());
+        const float alignedPercent = JuryRepairResult(tTotalPct, added, finalMaxLimit, tMax);
+        if (tTotalPct != previewBefore || alignedPercent != choice.after || !(alignedPercent > tTotalPct)) {
+            REX::INFO("[CSF][JuryMenu] R56 cancel=quote_changed before={} current={} preview={} now={}",
+                previewBefore, tTotalPct, choice.after, alignedPercent);
+            return;
+        }
 
-        float newTotal = (tTotalPct + added > finalMaxLimit) ? finalMaxLimit : tTotalPct + added;
-
-        float currentPts = std::round(newTotal * tMax);
-        float alignedPercent = currentPts / tMax;
-
-        if (!tStack->extra) tStack->extra = RE::BSTSmartPointer<RE::ExtraDataList>(new RE::ExtraDataList());
-        tStack->extra->SetHealthPerc(ConditionSystem::GetCompressedPct(targetItem->object, alignedPercent)); // 修正为 SetHealthPerc
+        const auto identity = targetEntry.isWeapon
+            ? BuildWeaponInstanceIdentity(targetObject->As<RE::TESObjectWEAP>(), tStack) : WeaponInstanceIdentity{};
+        const float encoded = NormalizeCondition(targetObject, alignedPercent);
+        if (!(encoded > tTotalPct) || encoded != alignedPercent) return;
+        const auto written = fusionframework::condition::WriteCondition(selected, encoded);
+        if (!written.applied) return;
+        auto* expected = tStack;
+        g_lockedTargetStack.compare_exchange_strong(expected, written.selected ? written.selected->stack.get() : nullptr);
 
         if (targetEntry.isWeapon) {
             float jamThreshold = ConditionSystem::g_mcmSettings.jamThreshold.load();
             if (alignedPercent > jamThreshold) {
-                const auto identity = ConditionSystem::BuildWeaponInstanceIdentity(targetItem->object->As<RE::TESObjectWEAP>(), tStack);
                 if (ConditionSystem::ClearWeaponFault(identity)) {
                     ConditionSystem::ConditionUI::ShowUnjammingUI(false);
                 }
             }
         }
-        { std::lock_guard<std::mutex> dLock(g_deletionMutex); g_pendingDeletions.push_back({ matEntry.objectFormID, matEntry.isKit ? 0xFFFFFFFFu : matEntry.stackIndex }); }
-
-        QueueJuryRiggingMenuRefresh(true);
+        RE::TESObjectREFR::RemoveItemData removal(materialObject, 1);
+        if (!matEntry.isKit) {
+            // Framework writes may reorder or merge stacks, invalidating the menu index.
+            std::uint32_t index = 0xFFFFFFFFu;
+            if (player->inventoryList && (!written.selected || written.selected->stack.get() != choice.donor.get())) {
+                for (auto& item : player->inventoryList->data) {
+                    if (item.object != materialObject) continue;
+                    index = GetStackIndex(&item, choice.donor.get());
+                    break;
+                }
+            }
+            if (index == 0xFFFFFFFFu || !choice.donor->count) {
+                REX::WARN("[CSF][JuryMenu] R56 write=applied removal=skipped reason=donor_lost form={:08X}", matEntry.objectFormID);
+                NotifyJuryTargetChanged(targetObject);
+                return;
+            }
+            removal.stackData.push_back(index);
+            if (g_mcmSettings.enableLogging.load())
+                REX::INFO("[CSF][JuryMenu] R56 donor={:08X} oldIndex={} currentIndex={}", matEntry.objectFormID, matEntry.stackIndex, index);
+        }
+        player->RemoveItem(removal);
+        if (g_mcmSettings.enableLogging.load())
+            REX::INFO("[CSF][JuryMenu] R56 target={:08X} kit={} before={} after={} material={:08X} countBefore={} countAfter={}",
+                targetEntry.objectFormID, matEntry.isKit, tTotalPct, encoded, matEntry.objectFormID, countBefore, materialCount());
+        NotifyJuryTargetChanged(targetObject);
     }
 
     static bool IsProtectedFavoriteMaterial(const LedgerEntry& a_entry)
@@ -916,298 +820,230 @@ namespace ConditionSystem::Repair
         return warnFavorite || warnLegendary;
     }
 
-    class JuryRiggingProtectedMaterialConfirmCallback : public RE::IMessageBoxCallback {
-    public:
-        explicit JuryRiggingProtectedMaterialConfirmCallback(std::uint16_t a_materialUID) :
-            materialUID(a_materialUID)
-        {}
-
-        virtual void operator()(std::uint8_t a_buttonIdx) override {
-            if (a_buttonIdx == 0) {
-                ExecuteJuryRiggingAsync(materialUID);
-            } else {
-                QueueJuryRiggingMenuRefresh(false);
+    namespace
+    {
+        void CloseFusionRepair(bool hide)
+        {
+            const auto* host = std::exchange(fusionRepairHost, nullptr);
+            if (!host) return;
+            REX::INFO("[CSF][JuryMenu] source={} cleared revision={} hide={}", RepairSource(), fusionRepairRevision, hide);
+            equippedRepair = false;
+            fusionRepairBusy = false;
+            protectedChoice.reset();
+            fusionRepairList = {};
+            g_isRepairMenuOpen.store(false);
+            g_lockedTargetObject.store(nullptr);
+            g_lockedTargetStack.store(nullptr);
+            {
+                std::unique_lock lock(g_ledgerMutex);
+                g_sessionLedger.clear();
             }
+            if (hide) host->repairHide(kFusionRepairProvider);
         }
 
-    private:
-        std::uint16_t materialUID;
-    };
+        void ShowFusionRepair(bool rebuild, bool opening)
+        {
+            if (!fusionRepairHost) return;
+            if (rebuild) {
+                fusionRepairList = {};
+                protectedChoice.reset();
+                BuildFusionList(fusionRepairList);
+            }
+            if (fusionRepairList.title.empty()) {
+                REX::INFO("[CSF][JuryMenu] source={} skipped reason=invalid_target", RepairSource());
+                CloseFusionRepair(!opening);
+                return;
+            }
+            const auto action = ResolveJuryMenu(opening, !fusionRepairList.choices.empty(),
+                fusionRepairList.before, fusionRepairList.limit);
+            if (action != JuryMenuAction::Show) {
+                const bool capped = fusionRepairList.before >= fusionRepairList.limit;
+                REX::INFO("[CSF][JuryMenu] source={} empty reason={} health={} limit={} opening={}",
+                    RepairSource(), capped ? "at_limit" : "no_materials", fusionRepairList.before, fusionRepairList.limit, opening);
+                CloseFusionRepair(action == JuryMenuAction::Close);
+                if (action == JuryMenuAction::Close) return;
+                const auto message = action == JuryMenuAction::AtLimit ? LOC("$CSF_RepairMaxLimit") :
+                    fusionframework::translations::Text("$CSF_QuickRepairNoMaterials",
+                        SimplifiedChinese(fusionframework::translations::ActiveLanguage()) ?
+                            "没有可用的修理材料或维修套件。" : "No compatible repair materials or repair kits available.");
+                RE::SendHUDMessage::ShowHUDMessage(message.c_str(), "UIActionDeny", true, true);
+                return;
+            }
+            ++fusionRepairRevision;
+            const auto title = LOC("$CSF_MCM_SectionJuryMenu") + " - " + fusionRepairList.title;
+            const auto percent = [](float value) { return std::to_string(std::lround(value * 100.0f)) + "%"; };
+            auto help = LOC("$CSF_CurrentCondition") + " " + percent(fusionRepairList.before) + "\n" + LOC("$CSF_JuryPreviewLegend");
+            std::string notice;
+            std::vector<FUSIONHUD_RepairRow> rows;
+            std::vector<std::string> results;
+            results.reserve(fusionRepairList.choices.size());
+            for (const auto& choice : fusionRepairList.choices) {
+                const bool enabled = !protectedChoice || *protectedChoice == choice.id;
+                results.push_back(percent(choice.after));
+                rows.push_back({sizeof(FUSIONHUD_RepairRow), choice.name.c_str(), choice.condition, enabled, results.back().c_str()});
+                if (protectedChoice && enabled) {
+                    auto* extra = choice.donor ? choice.donor->extra.get() : nullptr;
+                    const bool favorite = extra && extra->IsFavorite();
+                    const bool legendary = extra && extra->GetLegendaryMod();
+                    notice = choice.name;
+                    help = LOC(favorite && legendary ? "$CSF_JuryRiggingProtectedFavoriteLegendaryWarning" :
+                        favorite ? "$CSF_JuryRiggingProtectedFavoriteWarning" : "$CSF_JuryRiggingProtectedLegendaryWarning");
+                }
+            }
+            const FUSIONHUD_RepairFrame frame{sizeof(frame), fusionRepairRevision, title.c_str(), help.c_str(),
+                notice.c_str(), static_cast<std::uint32_t>(rows.size()), rows.data(), 0,
+                fusionRepairList.before, -1, nullptr};
+            REX::INFO("[CSF][JuryMenu] source={} show revision={} rows={} opening={} protected={}",
+                RepairSource(), fusionRepairRevision, rows.size(), opening, protectedChoice.has_value());
+            fusionRepairHost->repairShow(kFusionRepairProvider, &frame);
+        }
+    }
 
-    static bool ShowProtectedMaterialConfirmBox(std::uint16_t a_materialUID, const LedgerEntry& a_entry)
+    namespace
     {
-        auto msgMgr = RE::MessageMenuManager::GetSingleton();
-        if (!msgMgr) return false;
+        std::optional<fusionframework::condition::EquipmentSelection> MainHand(RE::PlayerCharacter& player)
+        {
+            if (!player.currentProcess || !player.inventoryList) return std::nullopt;
+            RE::BGSObjectInstance equipped{nullptr, nullptr};
+            player.GetEquippedItem(&equipped, RE::BGSEquipIndex{0});
+            return fusionframework::condition::SelectEquippedWeapon(player, equipped, 0);
+        }
 
-        const bool favorite = IsProtectedFavoriteMaterial(a_entry);
-        const bool legendary = IsProtectedLegendaryMaterial(a_entry);
+        void BeginRepair(const FUSIONHUD_Api& host,
+            const fusionframework::condition::EquipmentSelection& selected, bool direct)
+        {
+            if (!g_mcmSettings.enablePipboyJuryRepair.load() || !GetItemFlags(selected.object).enableDurabilitySystem ||
+                !host.repairShow || !host.repairHide || g_isRepairMenuOpen.exchange(true)) return;
+            g_lockedTargetObject.store(selected.object);
+            g_lockedTargetStack.store(selected.stack.get());
+            equippedRepair = direct;
+            fusionRepairHost = &host;
+            REX::INFO("[CSF][JuryMenu] source={} requested form={:08X} health={}",
+                RepairSource(), selected.object->GetFormID(), selected.health);
+            ShowFusionRepair(true, true);
+        }
+    }
 
-        std::string bodyText;
-        if (favorite && legendary) {
-            bodyText = LOC("$CSF_JuryRiggingProtectedFavoriteLegendaryWarning");
-        } else if (favorite) {
-            bodyText = LOC("$CSF_JuryRiggingProtectedFavoriteWarning");
-        } else {
-            bodyText = LOC("$CSF_JuryRiggingProtectedLegendaryWarning");
+    void OpenEquippedRepair(const FUSIONHUD_Api& host)
+    {
+        auto* player = RE::PlayerCharacter::GetSingleton();
+        if (!player || !RE::UI::GetSingleton() || !player->currentProcess || !player->inventoryList) {
+            REX::INFO("[CSF][QuickRepair] skipped reason=player_unavailable");
+            return;
+        }
+        if (IsMenuTransitionActive() || g_isRepairMenuOpen.load() || !g_mcmSettings.enablePipboyJuryRepair.load()) {
+            REX::INFO("[CSF][QuickRepair] skipped reason=blocked busy={} enabled={}",
+                g_isRepairMenuOpen.load(), g_mcmSettings.enablePipboyJuryRepair.load());
+            return;
+        }
+        const auto selected = MainHand(*player);
+        if (!selected) {
+            REX::INFO("[CSF][QuickRepair] skipped reason=no_main_hand_stack");
+            return;
+        }
+        if (!GetItemFlags(selected->object).enableDurabilitySystem ||
+            GetProfileForWeapon(selected->object->As<RE::TESObjectWEAP>(), selected->stack->extra.get()).isExcluded) {
+            REX::INFO("[CSF][QuickRepair] skipped reason=unmanaged_or_excluded form={:08X}", selected->object->GetFormID());
+            return;
+        }
+        BeginRepair(host, *selected, true);
+    }
+
+    void OpenFusionJuryRigging(const FUSIONHUD_Api& host, RE::TESBoundObject* object,
+        const RE::ExtraDataList* extra, std::uint32_t stackIndex)
+    {
+        auto* player = RE::PlayerCharacter::GetSingleton();
+        auto* tasks = F4SE::GetTaskInterface();
+        if (!player || !tasks || !object) return;
+        const auto selected = fusionframework::condition::SelectEquipment(*player, object, stackIndex);
+        if (!selected || selected->stack->extra.get() != extra) return;
+
+        tasks->AddTask([api = &host, selected] {
+            auto* ui = RE::UI::GetSingleton();
+            if (!ui || !ui->GetMenuOpen("PipboyMenu") || g_isRepairMenuOpen.load() ||
+                !g_mcmSettings.enablePipboyJuryRepair.load()) return;
+            const auto current = fusionframework::condition::RefreshSelection(*selected);
+            if (current) BeginRepair(*api, *current, false);
+        });
+    }
+
+    void FusionJuryRiggingAction(std::uint64_t revision, std::string_view action, std::uint32_t row)
+    {
+        if (!fusionRepairHost || (revision != fusionRepairRevision && !(action == "closed" && revision == 0))) return;
+        if (action == "close" && protectedChoice) {
+            protectedChoice.reset();
+            ShowFusionRepair(false);
+            return;
+        }
+        if (action == "closed" || action == "close") {
+            CloseFusionRepair(action == "close");
+            return;
+        }
+        if (fusionRepairBusy || action != "repair" || row >= fusionRepairList.choices.size()) return;
+        const auto choice = fusionRepairList.choices[row];
+        if (protectedChoice && *protectedChoice != choice.id) return;
+
+        LedgerEntry targetEntry, materialEntry;
+        {
+            std::shared_lock lock(g_ledgerMutex);
+            const auto target = g_sessionLedger.find(0);
+            const auto material = g_sessionLedger.find(choice.id);
+            if (target == g_sessionLedger.end() || material == g_sessionLedger.end()) return;
+            targetEntry = target->second;
+            materialEntry = material->second;
+        }
+        auto* player = RE::PlayerCharacter::GetSingleton();
+        auto* object = g_lockedTargetObject.load();
+        if (!player || !object) return;
+        const auto selected = fusionframework::condition::SelectEquipment(*player, object, targetEntry.stackIndex);
+        if (equippedRepair) {
+            const auto equipped = MainHand(*player);
+            if (!equipped || !selected || equipped->object != object || equipped->stack.get() != selected->stack.get() ||
+                equipped->stack.get() != g_lockedTargetStack.load()) {
+                REX::INFO("[CSF][QuickRepair] cancelled selection changed");
+                CloseFusionRepair(true);
+                return;
+            }
+            REX::INFO("[CSF][QuickRepair] confirmed main hand form={:08X} revision={} row={}", object->GetFormID(), revision, row);
+        }
+        if (!selected || selected->stack.get() != g_lockedTargetStack.load()) {
+            CloseFusionRepair(true);
+            return;
         }
 
         RE::BGSInventoryItem* materialItem = nullptr;
         RE::BGSInventoryItem::Stack* materialStack = nullptr;
-        if (ResolveLedgerEntry(a_entry, materialItem, materialStack) && materialItem && materialItem->object) {
-            bodyText += "\n\n";
-            bodyText += GetSafeName(materialItem->object, materialStack);
+        if (!ResolveLedgerEntry(materialEntry, materialItem, materialStack) ||
+            (!materialEntry.isKit && (!choice.donor || materialStack != choice.donor.get()))) {
+            ShowFusionRepair();
+            return;
+        }
+        if (!protectedChoice && ShouldConfirmProtectedMaterial(materialEntry)) {
+            protectedChoice = choice.id;
+            ShowFusionRepair(false);
+            return;
+        }
+        if (!g_mcmSettings.enablePipboyJuryRepair.load() ||
+            (materialEntry.isKit && !g_mcmSettings.enableRepairKits.load())) {
+            CloseFusionRepair(true);
+            return;
         }
 
-        auto callback = new JuryRiggingProtectedMaterialConfirmCallback(a_materialUID);
-        auto titleText = LOC("$CSF_JuryRiggingProtectedMaterialTitle");
-        auto btn1Text = LOC("$Confirm");
-        auto btn2Text = LOC("$Cancel");
-        msgMgr->Create(titleText.c_str(), bodyText.c_str(), callback, static_cast<RE::WARNING_TYPES>(0), btn1Text.c_str(), btn2Text.c_str());
-        return true;
+        REX::INFO("[CSF][JuryMenu] source={} apply form={:08X} revision={} row={} kit={}",
+            RepairSource(), object->GetFormID(), revision, row, materialEntry.isKit);
+        fusionRepairBusy = true;
+        ApplyJuryRigging(targetEntry, materialEntry, *selected, choice, fusionRepairList.before);
+        fusionRepairBusy = false;
+        ShowFusionRepair();
     }
 
-    bool ExecuteJuryRigging(std::uint16_t, std::uint16_t a_m)
-    {
-        LedgerEntry matEntry;
-        {
-            std::shared_lock<std::shared_mutex> lock(g_ledgerMutex);
-            auto it = g_sessionLedger.find(a_m);
-            if (it == g_sessionLedger.end()) return false;
-            matEntry = it->second;
-        }
-
-        if (ShouldConfirmProtectedMaterial(matEntry) && ShowProtectedMaterialConfirmBox(a_m, matEntry)) {
-            return true;
-        }
-
-        ExecuteJuryRiggingAsync(a_m);
-        return true;
-    }
-
-    static bool TryGetScaleformNumber(const Scaleform::GFx::FunctionHandler::Params& a_params, std::uint32_t a_index, double& a_value)
-    {
-        if (a_index >= a_params.argCount) return false;
-
-        const auto& value = a_params.args[a_index];
-        if (value.IsNumber()) {
-            a_value = value.GetNumber();
-            return std::isfinite(a_value);
-        }
-        if (value.IsInt()) {
-            a_value = static_cast<double>(value.GetInt());
-            return true;
-        }
-        if (value.IsUInt()) {
-            a_value = static_cast<double>(value.GetUInt());
-            return true;
-        }
-        return false;
-    }
-
-    class ConditionSystemCallback : public Scaleform::GFx::FunctionHandler {
-    public:
-        virtual void Call(const Params& a_params) override {
-            if (a_params.argCount < 1 || !a_params.movie || !a_params.args[0].IsString()) return;
-            std::string cmd = a_params.args[0].GetString();
-
-            auto numberArg = [&](std::uint32_t a_index, double a_default = 0.0) {
-                double value = a_default;
-                if (!TryGetScaleformNumber(a_params, a_index, value)) {
-                    REX::WARN("[DEBUG-WB-b673] Ignoring non-numeric Scaleform argument {} for command '{}'.", a_index, cmd);
-                    return a_default;
-                }
-                return value;
-            };
-
-            if (cmd == "RequestData") {
-                std::string ledger = GenerateLedgerDataString();
-                if (!ledger.empty()) {
-                    std::string uiConfig = BuildJuryStatsUiConfigString();
-                    Scaleform::GFx::Value args[5];
-                    args[0] = ledger.c_str();
-                    args[1] = false;
-                    args[2] = static_cast<double>(GetPipboyColor());
-                    args[3] = "";
-                    args[4] = uiConfig.c_str();
-                    a_params.movie->Invoke("root.ReceiveJuryRiggingData", nullptr, args, 5);
-                }
-            }
-            else if (cmd == "RequestRepairCost") {
-                ConditionSystem::Workbench::SendRepairCostToUI();
-            }
-            else if (cmd == "SetWorkbenchContext") {
-                const bool isRobotWorkbench = numberArg(1) > 0.0;
-                ConditionSystem::Workbench::SetRobotWorkbenchContext(isRobotWorkbench);
-            }
-            else if (cmd == "ExecuteWorkbenchRepair") {
-                ConditionSystem::Workbench::ExecuteWorkbenchRepairFromUI();
-            }
-            else if (cmd == "TagRepairComponents") {
-                ConditionSystem::Workbench::ToggleRepairComponentsTag();
-            }
-            else if (cmd == "ShowRepairConfirmBox") {
-                ConditionSystem::Workbench::ShowRepairConfirmBox();
-            }
-            else if (cmd == "ShowRepairKitConfirmBox") {
-                if (!ConditionSystem::g_mcmSettings.enableRepairKits.load()) return;
-                std::uint16_t kitID = static_cast<std::uint16_t>(numberArg(1));
-                ConditionSystem::Workbench::ShowRepairKitConfirmBox(kitID);
-            }
-            else if (cmd == "ShowRepairKitListBox") {
-                if (!ConditionSystem::g_mcmSettings.enableRepairKits.load()) return;
-                std::uint32_t fID = static_cast<std::uint32_t>(numberArg(1));
-                bool eq = numberArg(2) > 0;
-                std::uint32_t exactStackIndex = static_cast<std::uint32_t>(numberArg(3));
-                ConditionSystem::Workbench::ShowRepairKitListBox(0, fID, eq, exactStackIndex);
-            }
-            else if (cmd == "RequestRepairKitButtonState") {
-                std::uint32_t fID = static_cast<std::uint32_t>(numberArg(1));
-                bool eq = numberArg(2) > 0;
-                std::uint32_t exactStackIndex = static_cast<std::uint32_t>(numberArg(3));
-                REX::INFO("[CSF-Workbench] Repair-button state request received formID={:08X} equipped={} stack={}", fID, eq ? 1 : 0, exactStackIndex);
-                ConditionSystem::Workbench::SendRepairKitButtonStateToUI(fID, eq, exactStackIndex);
-            }
-            else if (cmd == "ExecuteJuryRigging") {
-                if (a_params.argCount < 3) {
-                    REX::WARN("[DEBUG-WB-b673] ExecuteJuryRigging request is missing its material UID.");
-                    return;
-                }
-                ExecuteJuryRigging(0, static_cast<std::uint16_t>(numberArg(2)));
-            }
-            else if (cmd == "CloseRepairMenu") {
-                ::ConditionSystem::g_isRepairMenuOpen.store(false);
-                RE::TESBoundObject* targetObj = g_lockedTargetObject.load();
-                g_lockedTargetObject.store(nullptr);
-                g_lockedTargetStack.store(nullptr);
-                bool didRepair = false;
-                { std::lock_guard<std::mutex> dLock(g_deletionMutex); didRepair = !g_pendingDeletions.empty(); }
-                if (didRepair) {
-                    std::thread([targetObj]() {
-                        ConditionSystem::Repair::ProcessPendingDeletions();
-                        std::this_thread::sleep_for(std::chrono::milliseconds(50));
-                        if (targetObj) {
-                            if (auto task = F4SE::GetTaskInterface()) {
-                                task->AddTask([targetObj]() {
-                                    auto player = RE::PlayerCharacter::GetSingleton();
-                                    if (player && player->inventoryList) {
-                                        for (auto& item : player->inventoryList->data) {
-                                            if (item.object == targetObj) {
-                                                ConditionSystem::Workbench::NotifyInventoryItemChanged(&item);
-                                                break;
-                                            }
-                                        }
-                                    }
-                                    });
-                            }
-                        }
-                        }).detach();
-                }
-            }
-            else if (cmd == "OpenRepairMenuFromMouse") {
-                if (!ConditionSystem::g_mcmSettings.enablePipboyJuryRepair.load()) return;
-                std::uint32_t fID = static_cast<std::uint32_t>(numberArg(1));
-                bool eq = numberArg(3) > 0;
-                std::uint32_t exactStackIndex = static_cast<std::uint32_t>(numberArg(4));
-                bool stackIndexMode = numberArg(5) > 0;
-                if (exactStackIndex == 0) {
-                    exactStackIndex = ConditionSystem::g_hoveredStackIndex.load();
-                    stackIndexMode = true;
-                }
-                if (LockHoveredTarget(fID, eq, exactStackIndex, stackIndexMode)) OpenJuryRiggingMenu(1);
-            }
-            else if (cmd == "CheckRepairable") {
-                std::uint32_t fID = static_cast<std::uint32_t>(numberArg(1));
-                std::uint32_t exactStackIndex = static_cast<std::uint32_t>(numberArg(2));
-                bool isEquipped = numberArg(3) > 0;
-                bool stackIndexMode = numberArg(4) > 0;
-                std::uint32_t requestId = static_cast<std::uint32_t>(numberArg(5));
-                bool isSupported = false;
-                bool needsRepair = false;
-                if (ConditionSystem::g_mcmSettings.enablePipboyJuryRepair.load() && fID != 0) {
-                    auto form = RE::TESForm::GetFormByID(fID);
-                    auto boundObj = form ? form->As<RE::TESBoundObject>() : nullptr;
-                    if (boundObj && (boundObj->Is(RE::ENUM_FORM_ID::kWEAP) || boundObj->Is(RE::ENUM_FORM_ID::kARMO))) { // 修正为新版枚举
-                        if (::ConditionSystem::ShouldShowDurability(boundObj)) {
-                            auto flags = ::ConditionSystem::GetItemFlags(boundObj);
-                            if (flags.enableDurabilitySystem) {
-                                isSupported = true;
-                                auto player = RE::PlayerCharacter::GetSingleton();
-                                if (player && player->inventoryList) {
-                                    for (auto& item : player->inventoryList->data) {
-                                        if (item.object != boundObj) continue;
-
-                                        auto targetStack = ResolveSelectedStack(item, isEquipped, exactStackIndex, stackIndexMode);
-                                        if (targetStack) {
-                                            if (!targetStack->extra) {
-                                                targetStack->extra = RE::BSTSmartPointer<RE::ExtraDataList>(new RE::ExtraDataList());
-                                            }
-                                            auto hExtra = targetStack->extra->GetByType<RE::ExtraHealth>();
-                                            if (!hExtra || hExtra->health > ConditionSystem::ENGINE_DEFAULT_HEALTH_THRESHOLD) {
-                                                ConditionSystem::WakeUpAndRandomizeSingleStack(boundObj, targetStack, false);
-                                            }
-                                            float currentPct = ConditionSystem::GetVisualDurabilityPercent(boundObj, targetStack);
-                                            float repairLimit = ConditionSystem::GetJuryRepairLimit(boundObj, targetStack->extra.get());
-                                            needsRepair = currentPct < repairLimit - 0.001f;
-                                        }
-                                        break;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                Scaleform::GFx::Value args[3]; // 净化去除了旧版 RE::
-                args[0] = isSupported;
-                args[1] = needsRepair;
-                args[2] = static_cast<double>(requestId);
-                a_params.movie->Invoke("root.SetRepairButtonEnabled_Call", nullptr, args, 3);
-            }
-        }
-    };
-
-    // 修正智能指针与初始化写法
-    static Scaleform::Ptr<ConditionSystemCallback> g_csCallback;
-
-    void InjectConditionSystemCallback(Scaleform::GFx::Movie* movie) {
-        if (!movie) return;
-        if (!g_csCallback) g_csCallback.reset(new ConditionSystemCallback());
-        Scaleform::GFx::Value fn;
-        movie->CreateFunction(&fn, g_csCallback.get());
-        movie->SetVariable("root.ConditionSystem_Call", fn);
-    }
-
-    void RefreshExamineMenuButtons(Scaleform::GFx::Movie* movie) {
-        if (!movie) return;
-        const bool updateInvoked = movie->Invoke("root.UpdateButtons", nullptr, nullptr, 0);
-
-        // UpdateButtons only schedules the state query in inventory mode while
-        // _allowEquip is false.  During ExamineMenu construction those values
-        // can still be transient, so explicitly use the SWF's existing public
-        // delayed request entry point after the callback has been installed.
-        Scaleform::GFx::Value delayArg;
-        delayArg = static_cast<double>(150.0);
-        const bool requestInvoked = movie->Invoke("root.RequestRepairKitButtonStateWithDelay", nullptr, &delayArg, 1);
-        REX::INFO("[CSF-Workbench] ExamineMenu refresh: UpdateButtons={} RequestState={}.", updateInvoked ? 1 : 0, requestInvoked ? 1 : 0);
-    }
-
-    void OpenJuryRiggingMenu(std::uint32_t) {
-        if (!ConditionSystem::g_mcmSettings.enablePipboyJuryRepair.load()) return;
-        auto ui = RE::UI::GetSingleton(); auto pip = ui ? ui->GetMenu("PipboyMenu") : nullptr;
-        if (pip && pip->uiMovie) {
-            InjectConditionSystemCallback(pip->uiMovie.get());
-            ConditionSystem::g_isRepairMenuOpen.store(true);
-            Scaleform::GFx::Value arg(true); // 净化去除了旧版 RE::
-            pip->uiMovie->Invoke("root.ToggleRepairLayout_Call", nullptr, &arg, 1);
-        }
-    }
 
     void Papyrus_UseRepairKit(std::monostate, RE::Actor* akActor, RE::TESBoundObject* akKit) {
         if (!ConditionSystem::g_mcmSettings.enableRepairKits.load()) return;
         if (!akActor || !akKit) return;
         auto profile = GetRepairKitProfile(akKit);
         if (!profile.isValid) return;
-        RepairAmountData amount = CalculateRepairAmount(profile);
-        if (RepairEquippedWeaponLogic(akActor, amount, profile.maxConditionLimit)) {
+        if (ApplyRepairKitProfile(akActor, profile)) {
             RE::SendHUDMessage::ShowHUDMessage("$CSF_KitUsed", "UIPipBoySDCardEquip", true, true);
             // 显式移除已使用的修理工具（Papyrus 路径不会触发引擎自动消耗）
             if (auto task = F4SE::GetTaskInterface()) {
@@ -1222,39 +1058,7 @@ namespace ConditionSystem::Repair
     }
 
     void Papyrus_OpenRepairMenu(std::monostate) {
-        if (!ConditionSystem::g_mcmSettings.enablePipboyJuryRepair.load()) return;
-        auto player = RE::PlayerCharacter::GetSingleton();
-        if (!player || !player->inventoryList) return;
-
-        // 尝试锁定当前装备的武器并打开修理菜单
-        for (auto& item : player->inventoryList->data) {
-            if (!item.object || !item.object->Is(RE::ENUM_FORM_ID::kWEAP)) continue;
-            if (!::ConditionSystem::ShouldShowDurability(item.object)) continue;
-            auto flags = ::ConditionSystem::GetItemFlags(item.object);
-            if (!flags.enableDurabilitySystem) continue;
-
-            for (auto stack = item.stackData.get(); stack; stack = stack->nextStack.get()) {
-                if (stack->IsEquipped()) {
-                    if (LockHoveredTarget(item.object->GetFormID(), true, 0)) {
-                        OpenJuryRiggingMenu(1);
-                    }
-                    return;
-                }
-            }
-        }
-
-        // 退一步：尝试锁定背包中的第一把可用武器
-        for (auto& item : player->inventoryList->data) {
-            if (!item.object || !item.object->Is(RE::ENUM_FORM_ID::kWEAP)) continue;
-            if (!::ConditionSystem::ShouldShowDurability(item.object)) continue;
-            auto flags = ::ConditionSystem::GetItemFlags(item.object);
-            if (!flags.enableDurabilitySystem) continue;
-
-            if (LockHoveredTarget(item.object->GetFormID(), false, 0)) {
-                OpenJuryRiggingMenu(1);
-            }
-            return;
-        }
+        FusionHudCondition::OpenPipboyRepair();
     }
 
     namespace
@@ -1280,18 +1084,6 @@ namespace ConditionSystem::Repair
             return {};
         }
 
-        void RefreshPlayerWeaponCondition(RE::Actor* a_actor, const EquippedWeaponStack& a_weapon)
-        {
-            if (a_actor != RE::PlayerCharacter::GetSingleton() || !a_weapon.object || !a_weapon.stack) return;
-
-            const float condition = ConditionSystem::GetStackDurabilityPercent(a_weapon.object, a_weapon.stack);
-            float points = 0.0f;
-            if (auto weapon = a_weapon.object->As<RE::TESObjectWEAP>()) {
-                points = std::round(condition * ConditionSystem::GetEffectiveMaxDurability(
-                    weapon, a_weapon.stack->extra ? a_weapon.stack->extra.get() : nullptr));
-            }
-            ConditionSystem::UpdateHUDDurabilityWidget(condition, points, true);
-        }
     }
 
     bool Papyrus_IsConditionManaged(std::monostate, RE::TESBoundObject* a_item)
@@ -1312,24 +1104,15 @@ namespace ConditionSystem::Repair
         const auto weapon = FindEquippedManagedWeapon(a_actor);
         if (!weapon.object || !weapon.stack) return false;
 
-        if (!weapon.stack->extra) {
-            weapon.stack->extra = RE::BSTSmartPointer<RE::ExtraDataList>(new RE::ExtraDataList());
-        }
-
-        const float normalized = (std::clamp)(a_percent, 0.0f, 100.0f) / 100.0f;
-        const float compressed = ConditionSystem::GetCompressedPct(weapon.object, normalized);
-        weapon.stack->extra->SetHealthPerc(compressed);
-        if (auto health = weapon.stack->extra->GetByType<RE::ExtraHealth>()) {
-            health->health = compressed;
-        }
-
+        const float normalized = ConditionSystem::NormalizeCondition(weapon.object, a_percent / 100.0f);
         const auto identity = ConditionSystem::BuildWeaponInstanceIdentity(weapon.object->As<RE::TESObjectWEAP>(), weapon.stack);
+        if (!ConditionSystem::WriteConditionToFramework(*a_actor, weapon.object, weapon.stack, normalized)) return false;
+
         if (normalized > ConditionSystem::g_mcmSettings.jamThreshold.load() &&
             ConditionSystem::ClearWeaponFault(identity)) {
             ConditionSystem::ConditionUI::ShowUnjammingUI(false);
         }
 
-        RefreshPlayerWeaponCondition(a_actor, weapon);
         return true;
     }
 

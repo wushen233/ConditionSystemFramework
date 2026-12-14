@@ -1,5 +1,7 @@
 ﻿#include "pch.h"
+#include <RE/T/TESDeathEvent.h>
 #include "ConditionCore.h"
+#include "ConditionWear.h"
 #include "ConditionUI.h"
 #include "ConditionWorkbench.h"
 #include "ProfileManager.h"
@@ -18,44 +20,44 @@
 
 namespace ConditionSystem
 {
-    namespace
+    [[nodiscard]] bool IsMenuTransitionActive()
     {
-        [[nodiscard]] bool IsMenuTransitionActive()
-        {
-            auto ui = RE::UI::GetSingleton();
-            if (ui) {
-                if (ui->menuMode != 0) {
-                    return true;
-                }
-
-                constexpr std::string_view menuNames[] = {
-                    "ContainerMenu",
-                    "BarterMenu",
-                    "PipboyMenu",
-                    "Pipboy3DMenu",
-                    "PauseMenu",
-                    "LooksMenu",
-                    "LockpickingMenu",
-                    "TerminalMenu",
-                    "DialogueMenu",
-                    "WorkshopMenu",
-                    "ExamineMenu"
-                };
-
-                for (auto menuName : menuNames) {
-                    if (ui->GetMenuOpen(RE::BSFixedString(menuName))) {
-                        return true;
-                    }
-                }
-            }
-
-            if (auto main = RE::Main::GetSingleton(); main && main->inMenuMode) {
+        auto ui = RE::UI::GetSingleton();
+        if (ui) {
+            if (ui->menuMode != 0) {
                 return true;
             }
 
-            return false;
+            constexpr std::string_view menuNames[] = {
+                "ContainerMenu",
+                "BarterMenu",
+                "PipboyMenu",
+                "Pipboy3DMenu",
+                "PauseMenu",
+                "LooksMenu",
+                "LockpickingMenu",
+                "TerminalMenu",
+                "DialogueMenu",
+                "WorkshopMenu",
+                "ExamineMenu"
+            };
+
+            for (auto menuName : menuNames) {
+                if (ui->GetMenuOpen(RE::BSFixedString(menuName))) {
+                    return true;
+                }
+            }
         }
 
+        if (auto main = RE::Main::GetSingleton(); main && main->inMenuMode) {
+            return true;
+        }
+
+        return false;
+    }
+
+    namespace
+    {
         struct EquippedAmmoSnapshot
         {
             bool hasWeapon{ false };
@@ -116,6 +118,7 @@ namespace ConditionSystem
 
         void RefreshWeaponFireBaseline(RE::Actor* a_actor)
         {
+            if (IsFrameworkWeaponWearRegistered()) return;
             auto snapshot = GetEquippedAmmoSnapshot(a_actor);
             std::lock_guard<std::mutex> lock(s_weaponFireGateMutex);
 
@@ -185,13 +188,6 @@ namespace ConditionSystem
         static const RE::BSFixedString tag_reloadComplete("reloadComplete");
         static const RE::BSFixedString tag_weaponReloadComplete("weaponReloadComplete");
 
-        // 状态初始化逻辑
-        if (!g_initialUISyncDone.load()) {
-            float currentPercent = GetEquippedWeaponDurabilityPercent();
-            float currentPoints = GetEquippedWeaponDurabilityPoints();
-            UpdateHUDDurabilityWidget(currentPercent, currentPoints, true);
-            g_initialUISyncDone.store(true);
-        }
 
         // 1. 处理拔枪/收枪 (UI 刷新)
         if (a_event.tag == tag_weaponDraw || a_event.tag == tag_heavyWeaponDraw) {
@@ -204,7 +200,6 @@ namespace ConditionSystem
                     player ? static_cast<int>(player->weaponState) : -1);
             }
             g_isWeaponDrawn.store(true);
-            ConditionUI::EvaluateVisibility(true);
             auto player = RE::PlayerCharacter::GetSingleton();
             InitializeEquippedWeapon(player);
             RefreshWeaponFireBaseline(player);
@@ -224,12 +219,11 @@ namespace ConditionSystem
             if (!menuTransition) {
                 g_isWeaponDrawn.store(false);
             }
-            ConditionUI::EvaluateVisibility(true);
             return _ProcessAnimEvent_Original(a_this, a_event, a_source);
         }
 
         // 2. 处理开火 (WeaponFire)
-        if (a_event.tag == tag_weaponFire) {
+        if (a_event.tag == tag_weaponFire && !IsFrameworkWeaponWearRegistered()) {
             if (ConditionSystem::g_mcmSettings.enableLogging.load()) {
                 REX::INFO("[DEBUG] 动画事件触发: {}", a_event.tag.c_str());
             }
@@ -249,27 +243,27 @@ namespace ConditionSystem
 
                 if (payloadStr != "2" && !isBashing) {
                     DeductEquippedWeaponDurability(player, false);
-                    ProcessWeaponHeat(player);
+                    ProcessWeaponHeat(player, nullptr);
                 }
             }
             else {
                 // Phase 1 下开火只扣耐久，不卡壳
                 DeductEquippedWeaponDurability(player, false);
-                ProcessWeaponHeat(player);
+                ProcessWeaponHeat(player, nullptr);
             }
         }
 
         // 3. 处理换弹完成 (ReloadComplete) - 仅限 Phase 1
         else if (a_event.tag == tag_reloadComplete || a_event.tag == tag_weaponReloadComplete) {
             RefreshWeaponFireBaseline(RE::PlayerCharacter::GetSingleton());
+            if (g_isUnjamming.load()) return _ProcessAnimEvent_Original(a_this, a_event, a_source);
             if (IsCurrentWeaponJammed()) {
                 ClearCurrentWeaponFault();
                 RE::SendHUDMessage::ShowHUDMessage("$CSF_UnjamSuccessAlt", nullptr, true, true);
             }
             else if (ConditionSystem::g_mcmSettings.iJammingPhase.load() == 1) {
-                float condition = GetEquippedWeaponDurabilityPercent();
-                const WeaponMechanism mechanism = GetEquippedWeaponMechanism();
-                if (RollForJam(condition, mechanism)) {
+                const auto mechanism = RollReloadFault();
+                if (mechanism != WeaponMechanism::None) {
                     if (mechanism == WeaponMechanism::EnergyFault) {
                         StartEnergyFault();
                     }
@@ -339,12 +333,16 @@ namespace ConditionSystem
                 }
             }
 
-            if (target == player) {
-                static std::unordered_map<std::uint32_t, std::chrono::steady_clock::time_point> s_hitThrottleMap;
+            if (target == player && !IsFrameworkArmorWearRegistered()) {
+                static std::unordered_map<std::uint64_t, std::chrono::steady_clock::time_point> s_hitThrottleMap;
                 static std::mutex s_throttleMutex;
 
                 std::uint32_t attackerID = cause ? cause->GetFormID() : 0;
                 auto now = std::chrono::steady_clock::now();
+                static std::atomic<std::uint64_t> sequence{};
+                const auto hitId = g_mcmSettings.enableLogging.load() ? ++sequence : 0;
+                if (hitId) REX::INFO("[CSF][Wear] hit={} attacker={:08X} source={:08X} projectile={:08X} hitData={}",
+                    hitId, attackerID, a_event.sourceFormID, a_event.projectileFormID, a_event.usesHitData);
 
                 long long throttleLimitMs = 500;
                 std::string attackTypeStr = "未知来源";
@@ -406,6 +404,7 @@ namespace ConditionSystem
                 }
 
                 if (!a_event.usesHitData && (isGunOrProjectile || isMeleeWeapon) && !isExplosion) {
+                    if (hitId) REX::INFO("[CSF][Wear] hit={} skip=no_hit_data", hitId);
                     return RE::BSEventNotifyControl::kContinue;
                 }
 
@@ -430,17 +429,32 @@ namespace ConditionSystem
                     attackTypeStr = "附加特效/未知物理判定";
                 }
 
+                std::uint64_t throttleKey = attackerID;
+                if (a_event.usesHitData && !isExplosion && !isBash && a_event.hitData.ammo && a_event.hitData.sourceRef) {
+                    const auto& hit = a_event.hitData;
+                    const auto* instance = static_cast<const RE::TESObjectWEAP::InstanceData*>(hit.weapon.instanceData.get());
+                    const auto* sourceWeapon = hit.weapon.object ? hit.weapon.object->As<RE::TESObjectWEAP>() : nullptr;
+                    const auto* ranged = instance ? instance->rangedData : sourceWeapon ? sourceWeapon->weaponData.rangedData : nullptr;
+                    auto handle = hit.sourceRef;
+                    const auto source = handle.get();
+                    if (ranged && source && source->IsProjectile()) {
+                        throttleKey = Math::HitThrottleKey(attackerID, handle.get_handle(), ranged->numProjectiles, isContinuous);
+                    }
+                }
+
                 static std::chrono::steady_clock::time_point s_lastCleanupTime{};
                 {
                     std::lock_guard<std::mutex> lock(s_throttleMutex);
                     if (throttleLimitMs > 0) {
-                        if (const auto it = s_hitThrottleMap.find(attackerID); it != s_hitThrottleMap.end()) {
+                        if (const auto it = s_hitThrottleMap.find(throttleKey); it != s_hitThrottleMap.end()) {
                             const auto timeSinceLastHit = std::chrono::duration_cast<std::chrono::milliseconds>(now - it->second).count();
                             if (timeSinceLastHit < throttleLimitMs) {
+                                if (hitId) REX::INFO("[CSF][Wear] hit={} skip=throttle elapsedMs={} limitMs={} key={:016X}",
+                                    hitId, timeSinceLastHit, throttleLimitMs, throttleKey);
                                 return RE::BSEventNotifyControl::kContinue;
                             }
                         }
-                        s_hitThrottleMap[attackerID] = now;
+                        s_hitThrottleMap[throttleKey] = now;
                     }
 
                     if (s_lastCleanupTime == std::chrono::steady_clock::time_point{} ||
@@ -457,10 +471,9 @@ namespace ConditionSystem
                     }
                 }
 
-                if (g_mcmSettings.enableLogging.load()) {
-                    REX::INFO("[事件拦截] 遭遇 [{}]！节流保护:{}ms。开始结算护甲磨损...", attackTypeStr, throttleLimitMs);
-                }
-                DeductEquippedArmorDurability(player, a_event);
+                if (hitId) REX::INFO("[CSF][Wear] hit={} action=accepted limitMs={} key={:016X} type={}",
+                    hitId, throttleLimitMs, throttleKey, attackTypeStr);
+                DeductEquippedArmorDurability(player, a_event, hitId);
             }
 
             return RE::BSEventNotifyControl::kContinue;
@@ -478,6 +491,17 @@ namespace ConditionSystem
             return &singleton;
         }
         virtual RE::BSEventNotifyControl ProcessEvent(const RE::TESContainerChangedEvent& a_event, RE::BSTEventSource<RE::TESContainerChangedEvent>*) override {
+            if (g_mcmSettings.enableLogging.load(std::memory_order_relaxed)) {
+                const auto* player = RE::PlayerCharacter::GetSingleton();
+                if (player && (a_event.newContainerFormID == player->GetFormID() || a_event.oldContainerFormID == player->GetFormID())) {
+                    auto* base = RE::TESForm::GetFormByID(a_event.baseObjectFormID);
+                    if (base && base->As<RE::TESObjectWEAP>()) {
+                        REX::INFO("[CSF][InstanceAudit] R53 transfer form={:08X} uid={} from={:08X} to={:08X} count={} ref={:08X}",
+                            a_event.baseObjectFormID, a_event.uniqueID, a_event.oldContainerFormID,
+                            a_event.newContainerFormID, a_event.itemCount, a_event.referenceFormID);
+                    }
+                }
+            }
             if (ConditionSystem::g_mcmSettings.randomLootDurability.load()) {
                 auto player = RE::PlayerCharacter::GetSingleton();
                 if (player && a_event.newContainerFormID == player->GetFormID()) {
@@ -504,6 +528,10 @@ namespace ConditionSystem
             return &singleton;
         }
         virtual RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent& a_event, RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override {
+            if (g_mcmSettings.enableLogging.load(std::memory_order_relaxed) &&
+                (a_event.menuName == "ExamineMenu" || a_event.menuName == "ContainerMenu" || a_event.menuName == "BarterMenu")) {
+                REX::INFO("[CSF][InstanceAudit] R53 menu={} opening={}", a_event.menuName.c_str(), a_event.opening);
+            }
             auto runSyncWakeUp = []() {
                 if (ConditionSystem::g_mcmSettings.randomLootDurability.load()) {
                     auto invIntfc = RE::BGSInventoryInterface::GetSingleton();
@@ -512,17 +540,7 @@ namespace ConditionSystem
                             if (agent.itemOwner) {
                                 auto targetRef = agent.itemOwner.get().get();
                                 if (targetRef && targetRef != RE::PlayerCharacter::GetSingleton() && targetRef->inventoryList) {
-                                    if (g_mcmSettings.enableLogging.load()) REX::INFO("[MenuEvent] 菜单打开，同步强制唤醒容器 {:X} 内所有白板物品！", targetRef->GetFormID());
-                                    for (auto& item : targetRef->inventoryList->data) {
-                                        if (item.object && ConditionSystem::GetItemFlagsRaw(item.object).enableDurabilitySystem) {
-                                            for (auto stack = item.stackData.get(); stack; stack = stack->nextStack.get()) {
-                                                auto healthExtra = stack->extra ? stack->extra->GetByType<RE::ExtraHealth>() : nullptr;
-                                                if (!stack->extra || !healthExtra || healthExtra->health > ENGINE_DEFAULT_HEALTH_THRESHOLD) {
-                                                    ConditionSystem::WakeUpAndRandomizeSingleStack(item.object, stack, true);
-                                                }
-                                            }
-                                        }
-                                    }
+                                    ConditionSystem::RandomizeInventoryDurability(targetRef);
                                 }
                             }
                         }
@@ -571,7 +589,7 @@ namespace ConditionSystem
                     auto refr = form->As<RE::TESObjectREFR>();
                     if (refr) {
                         bool shouldProcess = false;
-                        if (refr->Is(RE::ENUM_FORM_ID::kACHR) || refr->Is(RE::ENUM_FORM_ID::kCONT)) {
+                        if (IsLootContainer(*refr)) {
                             if (refr != RE::PlayerCharacter::GetSingleton()) {
                                 shouldProcess = true;
                             }
@@ -590,7 +608,7 @@ namespace ConditionSystem
                                     auto r = RE::TESForm::GetFormByID(refrID);
                                     if (r) {
                                         if (auto targetRef = r->As<RE::TESObjectREFR>()) {
-                                            if (targetRef->Is(RE::ENUM_FORM_ID::kACHR) || targetRef->Is(RE::ENUM_FORM_ID::kCONT)) {
+                                            if (IsLootContainer(*targetRef)) {
                                                 ConditionSystem::RandomizeInventoryDurability(targetRef);
                                             }
                                             else {
@@ -612,8 +630,18 @@ namespace ConditionSystem
     // 事件注册入口
     // =========================================================================
 
+    class NpcDeathSink final : public RE::BSTEventSink<RE::TESDeathEvent> {
+        RE::BSEventNotifyControl ProcessEvent(const RE::TESDeathEvent& event, RE::BSTEventSource<RE::TESDeathEvent>*) override
+        {
+            if (event.actorDying) RecordNpcDeath(*event.actorDying);
+            return RE::BSEventNotifyControl::kContinue;
+        }
+    };
+
     void RegisterEvents()
     {
+        static NpcDeathSink deaths;
+        if (auto* source = RE::TESDeathEvent::GetEventSource()) source->RegisterSink(&deaths);
         auto hitEventSource = RE::TESHitEvent::GetEventSource();
         if (hitEventSource) {
             hitEventSource->RegisterSink(HitEventHandler::GetSingleton());

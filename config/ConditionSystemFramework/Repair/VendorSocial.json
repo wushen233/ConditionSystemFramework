@@ -1,0 +1,111 @@
+{
+  "Enabled": true,
+  "ReputationPercent": [
+    100,
+    95,
+    85,
+    75,
+    115,
+    100,
+    100,
+    100,
+    135,
+    100,
+    100,
+    100,
+    150,
+    100,
+    100,
+    100
+  ],
+  "Groups": {
+    "DiamondCity": {
+      "Global": "00059D",
+      "VendorFactions": [
+        "Fallout4.esm|004AC7",
+        "Fallout4.esm|004AC9",
+        "Fallout4.esm|02E14C",
+        "Fallout4.esm|143AD6",
+        "Fallout4.esm|143AD7"
+      ]
+    },
+    "Goodneighbor": {
+      "Global": "0005A8",
+      "VendorFactions": [
+        "Fallout4.esm|10B695",
+        "Fallout4.esm|10B697",
+        "Fallout4.esm|17D577"
+      ]
+    },
+    "BrotherhoodOfSteel": {
+      "Global": "0001B3",
+      "VendorFactions": [
+        "Fallout4.esm|06A397"
+      ]
+    },
+    "Railroad": {
+      "Global": "0005C2",
+      "VendorFactions": [
+        "Fallout4.esm|16E918"
+      ]
+    },
+    "Institute": {
+      "Global": "0005AE",
+      "VendorFactions": [
+        "Fallout4.esm|1814F7"
+      ]
+    },
+    "BunkerHill": {
+      "Global": "000595",
+      "VendorFactions": [
+        "Fallout4.esm|05FD34"
+      ]
+    },
+    "AtomCats": {
+      "Global": "00038E",
+      "VendorFactions": [
+        "Fallout4.esm|056902"
+      ]
+    },
+    "Covenant": {
+      "Global": "000599",
+      "VendorFactions": [
+        "Fallout4.esm|0F0C6C"
+      ]
+    },
+    "FarHarbor": {
+      "Global": "0005AA",
+      "VendorFactions": [
+        "DLCCoast.esm|005CE1",
+        "DLCCoast.esm|005CE3"
+      ]
+    },
+    "Acadia": {
+      "Global": "00038A",
+      "VendorFactions": [
+        "DLCCoast.esm|03FAC9",
+        "DLCCoast.esm|04F3DB"
+      ]
+    },
+    "Vault81": {
+      "Global": "0005D4",
+      "VendorFactions": [
+        "Fallout4.esm|130D9D"
+      ]
+    },
+    "ChildrenOfAtom": {
+      "Global": "000268",
+      "VendorFactions": [
+        "DLCCoast.esm|00995C",
+        "DLCCoast.esm|00995D"
+      ]
+    },
+    "NukaWorldTraders": {
+      "Global": "0005BA",
+      "VendorFactions": [
+        "DLCNukaWorld.esm|01CB73",
+        "DLCNukaWorld.esm|01CB7B"
+      ]
+    }
+  }
+}

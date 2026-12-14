@@ -6,6 +6,9 @@
 #include <cstdint>
 #include <string_view>
 namespace RE {
+    class BGSKeywordForm;
+    class TESObjectREFR;
+    class PlayerCharacter;
     class TESForm;
     class TESFile;
     class TESBoundObject;
@@ -61,6 +64,8 @@ namespace ConditionSystem {
     extern DamageFormulaConfig g_damageFormula;
     void LoadRepairKitProfilesFromTemplate(std::vector<RepairKitProfile>& a_out);
     namespace Repair { void LoadRepairKitProfiles(); }
+    void LoadNpcConditionRules();
+    void ApplyNpcConditionRule(RE::TESObjectREFR& owner, bool weapon, float& low, float& high);
     void LoadAllProfiles();
     bool HasKeywordString(RE::TESForm* a_form, RE::ExtraDataList* a_extraList, const std::string& a_keyword);
     RE::BGSKeywordForm* SafeGetKeywordForm(RE::TESForm* a_form);

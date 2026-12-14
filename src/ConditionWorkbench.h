@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <unordered_map>
 #include <atomic>
@@ -18,6 +19,9 @@ namespace ConditionSystem::Workbench
     extern std::atomic<void*> g_hoveredStack; 
     extern std::atomic_bool g_isRobotWorkbench;
 
+    void RequestFusionWorkbench(std::uintptr_t expectedObject, std::uintptr_t expectedExtra);
+    void CloseFusionWorkbench();
+    bool FusionWorkbenchAction(std::uint64_t revision, std::string_view action, std::uint32_t row);
     void SetExamineMenuOpen(bool a_open);
     bool IsExamineMenuOpen();
 

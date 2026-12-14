@@ -34,8 +34,8 @@ It then selects a wear phase:
 
 | Condition | Phase | Multiplier |
 |---|---|---|
-| `blockPercentage >= glanceThreshold`, or >= 0.90 | Perfect defense / armor absorbs the impact | `glanceMultiplier` |
-| `blockPercentage <= scratchThreshold`, or <= 0.20 | Armor is penetrated / provides little interception | `scratchMultiplier` |
+| `blockPercentage >= glanceThreshold` | Perfect defense / armor absorbs the impact | `glanceMultiplier` |
+| `blockPercentage <= scratchThreshold` | Armor is penetrated / provides little interception | `scratchMultiplier` |
 | Otherwise | Normal interception | `1.0` |
 
 With hit data, the base durability loss is:
@@ -76,6 +76,8 @@ Armor OMODs, skill adjustments and `fArmorWearMultiplier` are applied afterwards
 
 Thresholds are ratios, normally between `0.0` and `1.0`; do not write them as percentages such as `30` or `70`. `scratchThreshold` must be lower than `glanceThreshold`; the loader clamps and normalizes invalid or reversed values to keep the normal-interception band reachable.
 
+When multiple JSON files define `DamageFormula`, the loader applies them in ascending filename order. Each file overlays only fields it explicitly contains, so a later file can override one value without resetting the others. Invalid files are skipped atomically and reported in the log.
+
 ## `ratingMultipliers` Status
 
 The current `01_DamageFormula.json` also contains `ratingMultipliers` and damage-type notes. The current `ProfileManager.cpp` loader does not read that object, and `DamageFormulaConfig` has no corresponding field. Editing `ratingMultipliers` therefore has no runtime effect at present.
@@ -88,3 +90,5 @@ It remains in the example as a historical design trace, not as an active configu
 - `bEnableArmorCondition` is the MCM master switch for armor durability.
 - `bArmorConditionAffectsResistance` controls whether current armor condition affects game resistance.
 - `fArmorWearMultiplier` is the final total armor-wear multiplier.
+
+DamageFormula JSON is the authoritative installation configuration and is no longer stored in co-saves. Legacy `DMGF` records written by older versions are consumed and ignored, so existing saves use the currently installed JSON formula after an update.

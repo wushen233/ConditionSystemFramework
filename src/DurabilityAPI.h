@@ -1,11 +1,14 @@
 ﻿#pragma once
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
+#include "ExternalAPIMessageRouting.h"
 
 // =========================================================================
 // ConditionSystemFramework - 公开耐久度 API
 // =========================================================================
 // 其他模组通过包含此头文件，即可调用 CSF 的耐久度翻译层，
-// 无需了解底层 10x 压缩编码即可获取真实耐久百分比。
+// 直接使用 Fusion Framework 的标准耐久范围：0.0 = 损坏，1.0 = 满耐久，2.0 = 200% 超修。
 //
 // 使用方法：
 //   1. 添加包含路径到 ConditionSystemFramework/src
@@ -23,11 +26,7 @@ namespace ConditionSystem::DurabilityAPI
     // 1. 常量定义
     // =========================================================================
 
-    // 引擎默认健康值阈值
-    // ExtraHealth > 0.9 表示物品未经 CSF 初始化（未分配耐久）
-    constexpr float ENGINE_DEFAULT_HEALTH_THRESHOLD = 0.9f;
-
-    // 护甲最低安全耐久值（压缩后 ExtraHealth）
+    // 护甲最低安全耐久值
     // 当护甲耐久归零时，钳制在此值，使其刚好不触发引擎的禁止装备机制
     constexpr float ARMOR_MIN_ENGINE_HEALTH = 0.0001f;
 
@@ -38,24 +37,16 @@ namespace ConditionSystem::DurabilityAPI
     // 2. 核心压缩/解压工具函数 (Header-only inline)
     // =========================================================================
 
-    // 解压：将引擎 ExtraHealth 转换为真实百分比
-    // engineHealth: ExtraHealth->health (引擎原始值，如 0.1 = 100%)
-    // 返回: 真实耐久百分比 (1.0 = 100%)
+    // 读取 Fusion Framework 标准耐久值。
     inline float DecompressHealth(float engineHealth)
     {
-        return engineHealth * 10.0f;
+        return std::isfinite(engineHealth) ? std::clamp(engineHealth, 0.0f, 2.0f) : 1.0f;
     }
 
-    // 压缩：将真实百分比转换为引擎 ExtraHealth 值
-    // realPercent: 真实耐久百分比 (1.0 = 100%)
-    // 返回: 引擎 ExtraHealth 值
+    // 当前存储值与标准耐久值相同。
     inline float CompressHealth(float realPercent)
     {
-        float result = realPercent * 0.1f;
-        if (result >= ENGINE_DEFAULT_HEALTH_THRESHOLD) {
-            result = ENGINE_DEFAULT_HEALTH_THRESHOLD - 0.0001f;
-        }
-        return result;
+        return std::isfinite(realPercent) ? std::clamp(realPercent, 0.0f, 2.0f) : 1.0f;
     }
 
     // =========================================================================
@@ -73,10 +64,6 @@ namespace ConditionSystem::DurabilityAPI
 
         auto healthExtra = extra->GetByType<RE::ExtraHealth>();
         if (healthExtra) {
-            // 跳过未初始化的物品 (ExtraHealth > 0.9 是引擎默认值)
-            if (healthExtra->health >= ENGINE_DEFAULT_HEALTH_THRESHOLD) {
-                return -1.0f;
-            }
             return DecompressHealth(healthExtra->health);
         }
 
@@ -112,6 +99,6 @@ namespace ConditionSystem::DurabilityAPI
     };
 
     // F4SE 消息类型
-    constexpr std::uint32_t kMessage_RequestInterface = 'CDRI'; // "CDRI" - Condition Durability Request Interface
-    constexpr std::uint32_t kMessage_ProvideInterface = 'CDRO'; // "CDRO" - Condition Durability Provide Interface
+    constexpr std::uint32_t kMessage_RequestInterface = ExternalAPI::kDurabilityRequest;
+    constexpr std::uint32_t kMessage_ProvideInterface = ExternalAPI::kDurabilityResponse;
 }

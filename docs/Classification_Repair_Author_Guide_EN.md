@@ -13,4 +13,3 @@ The current boundary is:
 - `Durability/Consumption/SkillModifiers/` changes wear only; it does not grant repair permission.
 
 Use the module documents and the active files under `data/F4SE/Plugins/ConditionSystemFramework/` as the source of truth. The old `TargetKeywords`, `MatchCategories` and `RankLimits` examples are not fields of the current loader.
-

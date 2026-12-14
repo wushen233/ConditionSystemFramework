@@ -1,5 +1,7 @@
 # Condition System Framework Docs
 
+Fusion Framework 与 Fusion HUD 上游投稿状态及本地开发工作树说明见 [FUSION-UPSTREAM-PR-STATUS.md](FUSION-UPSTREAM-PR-STATUS.md)。
+
 中文配置文档已经按当前运行时模块完全拆分：
 
 - `Config_Guide_CN.md`：中文入口索引。

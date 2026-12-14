@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "requiresPlugin": "ccOTMFO4001-Remnants.esl",
+  "rules": [
+    {
+      "name": "ccOTMFO4001_EnclaveFaction",
+      "priority": 300,
+      "faction": "ccOTMFO4001-Remnants.esl|0x000008",
+      "weapon": [
+        0.85,
+        1.0
+      ],
+      "armor": [
+        0.9,
+        1.0
+      ]
+    }
+  ]
+}

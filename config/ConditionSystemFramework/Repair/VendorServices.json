@@ -1,0 +1,418 @@
+{
+  "DefaultSkill": 50,
+  "Defaults": {
+    "Enabled": false,
+    "PricePercent": 100,
+    "Weapons": true,
+    "Armor": true,
+    "Apparel": true
+  },
+  "Classes": {},
+  "Factions": {
+    "Fallout4.esm|0005FD34": {
+      "Enabled": true,
+      "Skill": 50,
+      "PricePercent": 120,
+      "Weapons": true,
+      "Armor": true,
+      "Apparel": true
+    },
+    "Fallout4.esm|00062555": {
+      "Enabled": true,
+      "Skill": 50,
+      "PricePercent": 120,
+      "Weapons": true,
+      "Armor": true,
+      "Apparel": true
+    },
+    "Fallout4.esm|000975FC": {
+      "Enabled": true,
+      "Skill": 50,
+      "PricePercent": 120,
+      "Weapons": true,
+      "Armor": true,
+      "Apparel": true
+    },
+    "Fallout4.esm|000F0C6C": {
+      "Enabled": true,
+      "Skill": 50,
+      "PricePercent": 120,
+      "Weapons": true,
+      "Armor": true,
+      "Apparel": true
+    },
+    "Fallout4.esm|00106C3D": {
+      "Enabled": true,
+      "Skill": 50,
+      "PricePercent": 120,
+      "Weapons": true,
+      "Armor": true,
+      "Apparel": true
+    },
+    "Fallout4.esm|0010B695": {
+      "Enabled": true,
+      "Skill": 50,
+      "PricePercent": 120,
+      "Weapons": true,
+      "Armor": true,
+      "Apparel": true
+    },
+    "Fallout4.esm|00143AD6": {
+      "Enabled": true,
+      "Skill": 50,
+      "PricePercent": 120,
+      "Weapons": true,
+      "Armor": true,
+      "Apparel": true
+    },
+    "Fallout4.esm|00143AD7": {
+      "Enabled": true,
+      "Skill": 50,
+      "PricePercent": 120,
+      "Weapons": true,
+      "Armor": true,
+      "Apparel": true
+    },
+    "Fallout4.esm|001679C8": {
+      "Enabled": true,
+      "Skill": 50,
+      "PricePercent": 120,
+      "Weapons": true,
+      "Armor": true,
+      "Apparel": true
+    },
+    "Fallout4.esm|001814F7": {
+      "Enabled": true,
+      "Skill": 50,
+      "PricePercent": 120,
+      "Weapons": true,
+      "Armor": true,
+      "Apparel": true
+    },
+    "DLCCoast.esm|00005CE3": {
+      "Enabled": true,
+      "Skill": 50,
+      "PricePercent": 120,
+      "Weapons": true,
+      "Armor": true,
+      "Apparel": true
+    },
+    "DLCCoast.esm|0000995D": {
+      "Enabled": true,
+      "Skill": 50,
+      "PricePercent": 120,
+      "Weapons": true,
+      "Armor": true,
+      "Apparel": true
+    },
+    "DLCCoast.esm|0003FAC9": {
+      "Enabled": true,
+      "Skill": 50,
+      "PricePercent": 120,
+      "Weapons": true,
+      "Armor": true,
+      "Apparel": true
+    },
+    "DLCCoast.esm|00044BA7": {
+      "Enabled": true,
+      "Skill": 50,
+      "PricePercent": 120,
+      "Weapons": true,
+      "Armor": true,
+      "Apparel": true
+    },
+    "DLCCoast.esm|000562F2": {
+      "Enabled": true,
+      "Skill": 50,
+      "PricePercent": 120,
+      "Weapons": true,
+      "Armor": true,
+      "Apparel": true
+    },
+    "DLCNukaWorld.esm|0001CB73": {
+      "Enabled": true,
+      "Skill": 50,
+      "PricePercent": 120,
+      "Weapons": true,
+      "Armor": true,
+      "Apparel": true
+    },
+    "DLCNukaWorld.esm|0001CB78": {
+      "Enabled": true,
+      "Skill": 50,
+      "PricePercent": 120,
+      "Weapons": true,
+      "Armor": true,
+      "Apparel": true
+    },
+    "Fallout4.esm|00240702": {
+      "Enabled": true,
+      "Skill": 50,
+      "PricePercent": 120,
+      "Weapons": true,
+      "Armor": true,
+      "Apparel": true
+    },
+    "Fallout4.esm|00004AC7": {
+      "Enabled": true,
+      "Skill": 80,
+      "PricePercent": 100,
+      "Weapons": true,
+      "Armor": false,
+      "Apparel": false
+    },
+    "Fallout4.esm|00004AC9": {
+      "Enabled": true,
+      "Skill": 80,
+      "PricePercent": 100,
+      "Weapons": true,
+      "Armor": false,
+      "Apparel": false
+    },
+    "Fallout4.esm|0010C03F": {
+      "Enabled": true,
+      "Skill": 80,
+      "PricePercent": 100,
+      "Weapons": true,
+      "Armor": false,
+      "Apparel": false
+    },
+    "Fallout4.esm|001679CA": {
+      "Enabled": true,
+      "Skill": 80,
+      "PricePercent": 100,
+      "Weapons": true,
+      "Armor": false,
+      "Apparel": false
+    },
+    "DLCCoast.esm|00005CE1": {
+      "Enabled": true,
+      "Skill": 80,
+      "PricePercent": 100,
+      "Weapons": true,
+      "Armor": false,
+      "Apparel": false
+    },
+    "DLCCoast.esm|0000995C": {
+      "Enabled": true,
+      "Skill": 80,
+      "PricePercent": 100,
+      "Weapons": true,
+      "Armor": false,
+      "Apparel": false
+    },
+    "DLCCoast.esm|0004F3DB": {
+      "Enabled": true,
+      "Skill": 80,
+      "PricePercent": 100,
+      "Weapons": true,
+      "Armor": false,
+      "Apparel": false
+    },
+    "DLCNukaWorld.esm|0001CB7B": {
+      "Enabled": true,
+      "Skill": 80,
+      "PricePercent": 100,
+      "Weapons": true,
+      "Armor": false,
+      "Apparel": false
+    },
+    "Fallout4.esm|00056902": {
+      "Enabled": true,
+      "Skill": 80,
+      "PricePercent": 100,
+      "Weapons": false,
+      "Armor": true,
+      "Apparel": false
+    },
+    "Fallout4.esm|0010C88E": {
+      "Enabled": true,
+      "Skill": 80,
+      "PricePercent": 100,
+      "Weapons": false,
+      "Armor": true,
+      "Apparel": false
+    },
+    "Fallout4.esm|001679CE": {
+      "Enabled": true,
+      "Skill": 80,
+      "PricePercent": 100,
+      "Weapons": false,
+      "Armor": true,
+      "Apparel": false
+    },
+    "Fallout4.esm|001B2C17": {
+      "Enabled": true,
+      "Skill": 80,
+      "PricePercent": 100,
+      "Weapons": false,
+      "Armor": true,
+      "Apparel": false
+    },
+    "Fallout4.esm|0002E14C": {
+      "Enabled": true,
+      "Skill": 75,
+      "PricePercent": 100,
+      "Weapons": false,
+      "Armor": false,
+      "Apparel": true
+    },
+    "Fallout4.esm|0010C046": {
+      "Enabled": true,
+      "Skill": 75,
+      "PricePercent": 100,
+      "Weapons": false,
+      "Armor": false,
+      "Apparel": true
+    },
+    "Fallout4.esm|0006A397": {
+      "Enabled": true,
+      "Skill": 80,
+      "PricePercent": 100,
+      "Weapons": true,
+      "Armor": true,
+      "Apparel": false
+    },
+    "Fallout4.esm|0010B697": {
+      "Enabled": true,
+      "Skill": 80,
+      "PricePercent": 100,
+      "Weapons": true,
+      "Armor": true,
+      "Apparel": false
+    },
+    "DLCNukaWorld.esm|0004B4D2": {
+      "Enabled": true,
+      "Skill": 80,
+      "PricePercent": 100,
+      "Weapons": true,
+      "Armor": true,
+      "Apparel": false
+    },
+    "Fallout4.esm|00130D9D": {
+      "Enabled": true,
+      "Skill": 100,
+      "PricePercent": 100,
+      "Weapons": true,
+      "Armor": true,
+      "Apparel": true
+    },
+    "Fallout4.esm|0016E918": {
+      "Enabled": true,
+      "Skill": 100,
+      "PricePercent": 100,
+      "Weapons": true,
+      "Armor": true,
+      "Apparel": true
+    },
+    "Fallout4.esm|0017D577": {
+      "Enabled": true,
+      "Skill": 100,
+      "PricePercent": 100,
+      "Weapons": true,
+      "Armor": true,
+      "Apparel": true
+    },
+    "Fallout4.esm|00017C72": {
+      "Enabled": false
+    },
+    "Fallout4.esm|0001F1F4": {
+      "Enabled": false
+    },
+    "Fallout4.esm|00020CD0": {
+      "Enabled": false
+    },
+    "Fallout4.esm|0002C965": {
+      "Enabled": false
+    },
+    "Fallout4.esm|0002CB16": {
+      "Enabled": false
+    },
+    "Fallout4.esm|0005FD37": {
+      "Enabled": false
+    },
+    "Fallout4.esm|00062556": {
+      "Enabled": false
+    },
+    "Fallout4.esm|00063599": {
+      "Enabled": false
+    },
+    "Fallout4.esm|0006A396": {
+      "Enabled": false
+    },
+    "Fallout4.esm|000F2471": {
+      "Enabled": false
+    },
+    "Fallout4.esm|000F9387": {
+      "Enabled": false
+    },
+    "Fallout4.esm|000F9388": {
+      "Enabled": false
+    },
+    "Fallout4.esm|0010C047": {
+      "Enabled": false
+    },
+    "Fallout4.esm|0010C934": {
+      "Enabled": false
+    },
+    "Fallout4.esm|0010D5F4": {
+      "Enabled": false
+    },
+    "Fallout4.esm|001338B5": {
+      "Enabled": false
+    },
+    "Fallout4.esm|001679D1": {
+      "Enabled": false
+    },
+    "Fallout4.esm|00168979": {
+      "Enabled": false
+    },
+    "Fallout4.esm|0016A073": {
+      "Enabled": false
+    },
+    "Fallout4.esm|0016E917": {
+      "Enabled": false
+    },
+    "Fallout4.esm|00192353": {
+      "Enabled": false
+    },
+    "Fallout4.esm|001A45AE": {
+      "Enabled": false
+    },
+    "Fallout4.esm|001A9614": {
+      "Enabled": false
+    },
+    "Fallout4.esm|001B2C19": {
+      "Enabled": false
+    },
+    "DLCCoast.esm|00005CCE": {
+      "Enabled": false
+    },
+    "DLCCoast.esm|00005CE5": {
+      "Enabled": false
+    },
+    "DLCCoast.esm|00009955": {
+      "Enabled": false
+    },
+    "DLCCoast.esm|0003FACA": {
+      "Enabled": false
+    },
+    "DLCNukaWorld.esm|0001CB75": {
+      "Enabled": false
+    },
+    "DLCNukaWorld.esm|0001CB77": {
+      "Enabled": false
+    },
+    "DLCNukaWorld.esm|0001CB7D": {
+      "Enabled": false
+    },
+    "DLCNukaWorld.esm|0003288D": {
+      "Enabled": false
+    },
+    "Fallout4.esm|0022B4A5": {
+      "Enabled": false
+    }
+  },
+  "Actors": {},
+  "References": {}
+}

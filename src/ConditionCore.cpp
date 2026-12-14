@@ -6,6 +6,7 @@
 
 #include <Windows.h>
 #include <random>
+#include <optional>
 #include <algorithm>
 #include <chrono>
 #include <mutex>
@@ -69,10 +70,7 @@ namespace ConditionSystem
     std::shared_mutex g_uiNameMutex;
     std::unordered_map<RE::TESBoundObject*, std::string> g_uiNameCache;
 
-    static float g_lastSentHUDHealth = -1.0f;
-    static float g_lastSentHUDPoints = -1.0f;
 
-    std::atomic<bool> g_initialUISyncDone{ false };
     std::atomic<std::uint16_t> g_pipboyHighlightedUID{ 0 };
 
     std::atomic<int> g_pipboyTransitionTimer{ -1 };
@@ -260,7 +258,8 @@ namespace ConditionSystem
         lastUpdate = now;
 
         const bool wasEnergyFault = IsCurrentWeaponEnergyFault();
-        const auto snapshot = g_weaponFaultController.TickEnergyFault(deltaSeconds);
+        const auto snapshot = g_weaponFaultController.TickEnergyFault(deltaSeconds,
+            g_mcmSettings.overheatCooldownRate.load(), g_mcmSettings.overheatRecoveryThreshold.load());
         if (wasEnergyFault && !snapshot.IsEnergyFault()) {
             RE::SendHUDMessage::ShowHUDMessage("$CSF_EnergyRecovered", nullptr, true, true);
         }
@@ -287,6 +286,52 @@ namespace ConditionSystem
             RE::TESAmmo* ammo{ nullptr };
             RE::BGSInventoryItem::Stack* stack{ nullptr };
         };
+
+        void TraceEquippedInstance(const EquippedHeatWeapon& equipped, WeaponInstanceIdentity id)
+        {
+            struct Sample {
+                std::uint32_t form{};
+                std::uintptr_t stackKey{};
+                std::uintptr_t extra{}, instance{};
+                std::uint32_t uidBase{}, uid{}, count{}, mods{}, ammo{};
+                bool operator==(const Sample&) const = default;
+            };
+            static thread_local std::optional<Sample> previous;
+            if (!g_mcmSettings.enableLogging.load(std::memory_order_relaxed)) {
+                previous.reset();
+                return;
+            }
+            Sample sample{ id.weaponFormID, id.stackAddress };
+            auto* stack = equipped.stack;
+            auto* extra = stack ? stack->extra.get() : nullptr;
+            sample.extra = reinterpret_cast<std::uintptr_t>(extra);
+            sample.count = stack ? stack->count : 0;
+            sample.ammo = equipped.ammo ? equipped.ammo->GetFormID() : 0;
+            if (extra) {
+                if (const auto* unique = extra->GetByType<RE::ExtraUniqueID>()) {
+                    sample.uidBase = unique->baseID;
+                    sample.uid = unique->uniqueID;
+                }
+                if (auto* inst = extra->GetByType<RE::ExtraInstanceData>())
+                    sample.instance = reinterpret_cast<std::uintptr_t>(inst->data.get());
+                if (auto* mods = extra->GetByType<RE::BGSObjectInstanceExtra>();
+                    mods && mods->values && mods->itemIndex != static_cast<std::uint16_t>(-1)) {
+                    for (const auto& entry : mods->GetIndexData())
+                        if (!entry.disabled) sample.mods = (sample.mods ^ entry.objectID) * 16777619u;
+                }
+            }
+            if (previous && *previous == sample) return;
+            const auto* health = extra ? extra->GetByType<RE::ExtraHealth>() : nullptr;
+            const char* change = !previous ? "initial" : !id.IsValid() ? "empty" :
+                previous->form != id.weaponFormID ? "equip" :
+                previous->extra == sample.extra && sample.extra && previous->stackKey != sample.stackKey ? "rebind" :
+                previous->stackKey == sample.stackKey && previous->extra == sample.extra ? "metadata" : "same_form";
+            REX::INFO("[CSF][InstanceAudit] R53 sample={} active={:08X}@{:X} extra={:X} instance={:X} "
+                "uidBase={:08X} uid={} count={} modsHash={:08X} ammo={:08X} health={:.5f}",
+                change, id.weaponFormID, id.stackAddress, sample.extra, sample.instance, sample.uidBase,
+                sample.uid, sample.count, sample.mods, sample.ammo, health ? health->health : -1.0f);
+            previous = sample;
+        }
 
         EquippedHeatWeapon GetEquippedHeatWeapon()
         {
@@ -366,7 +411,7 @@ namespace ConditionSystem
     WeaponInstanceIdentity BuildWeaponInstanceIdentity(RE::TESObjectWEAP* a_weapon, RE::BGSInventoryItem::Stack* a_stack)
     {
         if (!a_weapon || !a_stack) return {};
-        return { a_weapon->GetFormID(), reinterpret_cast<std::uintptr_t>(a_stack) };
+        return { a_weapon->GetFormID(), reinterpret_cast<std::uintptr_t>(a_stack), a_stack->extra };
     }
 
     WeaponInstanceIdentity GetEquippedWeaponInstanceIdentity()
@@ -426,6 +471,23 @@ namespace ConditionSystem
         g_weaponFaultController.Reset();
     }
 
+    WeaponMechanism RollReloadFault()
+    {
+        const auto equipped = GetEquippedHeatWeapon();
+        if (!equipped.weapon || !equipped.stack) return WeaponMechanism::None;
+        auto* extra = equipped.stack->extra.get();
+        const auto profile = GetProfileForWeapon(equipped.weapon, extra);
+        const auto mechanism = GetWeaponMechanism(equipped.weapon, equipped.ammo, &profile);
+        const float condition = GetExtraDataDurabilityPercent(equipped.weapon, extra);
+        const bool immune = IsWeaponFaultImmune(equipped.stack);
+        const bool triggered = !immune && RollForJam(condition, mechanism);
+        if (g_mcmSettings.enableLogging.load())
+            REX::INFO("[CSF][ReloadFault] R55 weapon={:08X} condition={:.7f} mechanism={} immune={} chance={:.6f} triggered={}",
+                equipped.weapon->GetFormID(), condition, static_cast<int>(mechanism), immune,
+                immune ? 0.0f : GetWeaponFaultChance(condition, mechanism), triggered);
+        return triggered ? mechanism : WeaponMechanism::None;
+    }
+
     WeaponMechanism GetEquippedWeaponMechanism()
     {
         auto equipped = GetEquippedHeatWeapon();
@@ -448,6 +510,7 @@ namespace ConditionSystem
 
         auto equipped = GetEquippedHeatWeapon();
         const auto currentIdentity = BuildWeaponInstanceIdentity(equipped.weapon, equipped.stack);
+        TraceEquippedInstance(equipped, currentIdentity);
         const auto currentID = currentIdentity.stackAddress;
         SetActiveWeaponInstance(currentIdentity);
         const WeaponProfile profile = equipped.weapon
@@ -486,7 +549,6 @@ namespace ConditionSystem
             }
         }
 
-        g_weaponFaultController.PrepareHeatOwner(currentIdentity);
 
         if (!managed || !g_mcmSettings.enableWeaponOverheat.load()) {
             g_weaponFaultController.ResetHeatForWeapon(currentIdentity);
@@ -510,19 +572,18 @@ namespace ConditionSystem
         ConditionUI::UpdateHeat(heat, snapshot.IsOverheated(), true);
     }
 
-    void ProcessWeaponHeat(RE::Actor* a_actor)
+    void ProcessWeaponHeat(RE::Actor* a_actor, const RE::BGSInventoryItem::Stack* firedStack)
     {
         if (!a_actor || a_actor != RE::PlayerCharacter::GetSingleton() || !g_mcmSettings.enableWeaponOverheat.load()) return;
 
-        UpdateWeaponHeat(true);
         auto equipped = GetEquippedHeatWeapon();
-        if (!equipped.weapon || !equipped.stack) return;
+        if (!equipped.weapon || !equipped.stack || (firedStack && equipped.stack != firedStack)) return;
         const WeaponProfile profile = GetProfileForWeapon(
             equipped.weapon, equipped.stack->extra ? equipped.stack->extra.get() : nullptr);
         if (GetWeaponMechanism(equipped.weapon, equipped.ammo, &profile) != WeaponMechanism::Overheat) return;
         const auto currentIdentity = BuildWeaponInstanceIdentity(equipped.weapon, equipped.stack);
+        UpdateWeaponHeat(true);
         SetActiveWeaponInstance(currentIdentity);
-        g_weaponFaultController.PrepareHeatOwner(currentIdentity);
         const auto before = GetWeaponFaultSnapshot();
         const float currentHeat = std::clamp(before.weaponHeat, 0.0f, 1.0f);
         const float baseHeatPerShot = std::clamp(g_mcmSettings.overheatHeatPerShot.load(), 0.0f, 1.0f);
@@ -545,35 +606,21 @@ namespace ConditionSystem
         }
     }
 
-    float GetDecompressedPct(RE::TESBoundObject* obj, float engineHealth) {
-        auto flags = GetItemFlags(obj);
-        if (!flags.enableDurabilitySystem) {
-            return engineHealth > 1.0f ? 1.0f : engineHealth;
-        }
-        // 10x 解码：0.1 → 1.0 (100%), 0.5 → 5.0 (500%)
-        float result = engineHealth * 10.0f;
-        if (!g_mcmSettings.enableOverCondition.load() && result > 1.0f) {
-            result = 1.0f;
-        }
-        return result;
+    bool SetExistingEngineHealth(RE::ExtraDataList& extra, float health) {
+        RE::BSAutoWriteLock lock{ extra.extraRWLock };
+        auto* record = static_cast<RE::ExtraHealth*>(extra.extraData.GetByType(RE::ExtraHealth::TYPE));
+        if (!record) return false;
+        record->health = health;
+        return true;
     }
 
-    float GetCompressedPct(RE::TESBoundObject* obj, float realPct) {
-        auto flags = GetItemFlags(obj);
-        if (!flags.enableDurabilitySystem) {
-            if (realPct > 1.0f) realPct = 1.0f;
-            return realPct;
-        }
-        if (!g_mcmSettings.enableOverCondition.load() && realPct > 1.0f) {
-            realPct = 1.0f;
-        }
-        // 10x 编码：1.0 (100%) → 0.1, 5.0 (500%) → 0.5
-        float result = realPct * 0.1f;
-        // 确保不超过阈值，避免与引擎默认值 (~1.0) 混淆
-        if (result >= ENGINE_DEFAULT_HEALTH_THRESHOLD) {
-            result = ENGINE_DEFAULT_HEALTH_THRESHOLD - 0.0001f;
-        }
-        return result;
+    float NormalizeCondition(RE::TESBoundObject* obj, float engineHealth) {
+        if (!obj || !std::isfinite(engineHealth)) return 1.0f;
+        const auto flags = GetItemFlags(obj);
+        float condition = std::clamp(engineHealth, 0.0f, 2.0f);
+        if ((!flags.enableDurabilitySystem || !g_mcmSettings.enableOverCondition.load()) && condition > 1.0f)
+            condition = 1.0f;
+        return condition;
     }
 
     std::vector<std::string> ExtractKeywords(RE::TESForm* form) {
@@ -652,19 +699,13 @@ namespace ConditionSystem
         return false;
     }
 
-    void UpdateHUDDurabilityWidget(float a_percent, float a_points, bool a_forceUpdate) {
-        if (!a_forceUpdate && std::abs(a_percent - g_lastSentHUDHealth) < 0.0001f && std::abs(a_points - g_lastSentHUDPoints) < 0.5f) return;
-        ConditionUI::UpdateDurability(a_percent, a_points);
-        g_lastSentHUDHealth = a_percent;
-        g_lastSentHUDPoints = a_points;
-    }
 
     float GetExtraDataDurabilityPercent(RE::TESBoundObject* a_obj, const RE::ExtraDataList* a_extra) {
         if (!a_extra) return 1.0f;
 
         auto healthExtra = a_extra->GetByType<RE::ExtraHealth>();
-        if (healthExtra && healthExtra->health < ENGINE_DEFAULT_HEALTH_THRESHOLD) {
-            float result = GetDecompressedPct(a_obj, healthExtra->health);
+        if (healthExtra) {
+            float result = NormalizeCondition(a_obj, healthExtra->health);
             if (result < 0.0f) result = 0.0f;
             return result;
         }
@@ -721,53 +762,14 @@ namespace ConditionSystem
                 for (auto stack = item.stackData.get(); stack; stack = stack->nextStack.get()) {
                     if (stack->IsEquipped() && stack->extra) {
                         auto healthExtra = stack->extra->GetByType<RE::ExtraHealth>();
-                        if (healthExtra && healthExtra->health < ENGINE_DEFAULT_HEALTH_THRESHOLD) {
-                            return GetDecompressedPct(item.object, healthExtra->health);
+                        if (healthExtra) {
+                            return NormalizeCondition(item.object, healthExtra->health);
                         }
                     }
                 }
             }
         }
         return 1.0f;
-    }
-
-    float GetAverageEquippedArmorDurability() {
-        auto player = RE::PlayerCharacter::GetSingleton();
-        if (!player || !player->inventoryList) return 1.0f;
-
-        float totalDurability = 0.0f;
-        int armorCount = 0;
-
-        for (auto& item : player->inventoryList->data) {
-            if (item.object && item.object->Is(RE::ENUM_FORM_ID::kARMO)) {
-                auto armor = item.object->As<RE::TESObjectARMO>();
-
-                // 排除动力甲（动力甲有原生破碎机制）和被你在配置里排除的护甲
-                if (!armor || !GetItemFlags(armor).enableDurabilitySystem) continue;
-
-                for (auto stack = item.stackData.get(); stack; stack = stack->nextStack.get()) {
-                    // 只计算【已穿戴】的护甲
-                    if (stack->IsEquipped()) {
-                        float realPercent = 1.0f;
-                        if (stack->extra) {
-                            auto healthExtra = stack->extra->GetByType<RE::ExtraHealth>();
-                            if (healthExtra && healthExtra->health < ENGINE_DEFAULT_HEALTH_THRESHOLD) {
-                                // 复用你写的绝妙解压算法！
-                                realPercent = GetDecompressedPct(armor, healthExtra->health);
-                            }
-                        }
-                        totalDurability += realPercent;
-                        armorCount++;
-                        break; // 这件装备算过了，看背包下一件
-                    }
-                }
-            }
-        }
-
-        // 如果玩家在裸奔，返回 1.0（因为裸奔本来就没防御，不需要打折）
-        if (armorCount == 0) return 1.0f;
-
-        return totalDurability / static_cast<float>(armorCount);
     }
 
     void QueuePlayerArmorRatingRefresh(bool a_force)
@@ -801,8 +803,8 @@ namespace ConditionSystem
                 for (auto stack = item.stackData.get(); stack; stack = stack->nextStack.get()) {
                     if (stack->IsEquipped() && stack->extra) {
                         auto healthExtra = stack->extra->GetByType<RE::ExtraHealth>();
-                        if (healthExtra && healthExtra->health < ENGINE_DEFAULT_HEALTH_THRESHOLD) {
-                            float realPct = GetDecompressedPct(item.object, healthExtra->health);
+                        if (healthExtra) {
+                            float realPct = NormalizeCondition(item.object, healthExtra->health);
                             return std::round(GetEffectiveMaxDurability(item.object, stack->extra.get()) * realPct);
                         }
                     }

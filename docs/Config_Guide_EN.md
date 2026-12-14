@@ -15,4 +15,3 @@ This is the English entry point for the current module-based configuration docum
 9. [MCM and INI](config/08_MCM_and_INI_EN.md)
 
 The documents describe the active runtime configuration under `data/F4SE/Plugins/ConditionSystemFramework/` and the user INI under `MCM/Config/ConditionSystemFramework/`.
-

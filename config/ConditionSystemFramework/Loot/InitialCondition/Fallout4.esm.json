@@ -1,0 +1,83 @@
+{
+  "schema": 1,
+  "rules": [
+    {
+      "name": "RaiderFaction",
+      "priority": 100,
+      "faction": "Fallout4.esm|0x01CBED",
+      "weapon": [
+        0.25,
+        0.65
+      ],
+      "armor": [
+        0.3,
+        0.7
+      ]
+    },
+    {
+      "name": "SuperMutantFaction",
+      "priority": 110,
+      "faction": "Fallout4.esm|0x058305",
+      "weapon": [
+        0.2,
+        0.6
+      ],
+      "armor": [
+        0.3,
+        0.75
+      ]
+    },
+    {
+      "name": "GunnerFaction",
+      "priority": 120,
+      "faction": "Fallout4.esm|0x058303",
+      "weapon": [
+        0.55,
+        0.9
+      ],
+      "armor": [
+        0.6,
+        0.95
+      ]
+    },
+    {
+      "name": "BrotherhoodofSteelFaction",
+      "priority": 130,
+      "faction": "Fallout4.esm|0x05DE41",
+      "weapon": [
+        0.75,
+        1
+      ],
+      "armor": [
+        0.8,
+        1
+      ]
+    },
+    {
+      "name": "InstituteFaction",
+      "priority": 140,
+      "faction": "Fallout4.esm|0x05E558",
+      "weapon": [
+        0.8,
+        1
+      ],
+      "armor": [
+        0.85,
+        1
+      ]
+    },
+    {
+      "name": "WorkshopNPCFaction",
+      "priority": 10,
+      "faction": "Fallout4.esm|0x0337F3",
+      "weapon": [
+        0.35,
+        0.8
+      ],
+      "armor": [
+        0.4,
+        0.85
+      ]
+    }
+  ]
+}

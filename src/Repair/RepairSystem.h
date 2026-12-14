@@ -1,7 +1,10 @@
 ﻿#pragma once
 
+struct FUSIONHUD_Api;
+
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <variant>
 #include <shared_mutex>
@@ -35,6 +38,7 @@ namespace ConditionSystem::Repair
     void LoadRepairKitProfiles();
     ConditionSystem::RepairKitProfile GetRepairKitProfile(RE::TESBoundObject* a_kit);
     RepairAmountData CalculateRepairAmount(const ConditionSystem::RepairKitProfile& a_profile);
+    bool ApplyRepairKitProfile(RE::Actor* a_actor, const ConditionSystem::RepairKitProfile& a_profile);
 
 
     // =========================================================================
@@ -49,7 +53,6 @@ namespace ConditionSystem::Repair
     // 模块 4：内存锁定与安全销毁 (防止引擎 GC 误删)
     // =========================================================================
     
-    bool LockHoveredTarget(std::uint32_t a_formID, bool a_isEquipped, std::uint32_t a_exactStackIndex, bool a_stackIndexMode = false);
     void ProcessPendingDeletions();
     void ResetRuntimeState();
 
@@ -58,16 +61,12 @@ namespace ConditionSystem::Repair
     // 模块 5：Pipboy 界面交互与 Jury Rigging (同类互修)
     // =========================================================================
     
-    uint32_t GetPipboyColor();
     uint32_t GetHudColor();
 
-    void OpenJuryRiggingMenu(std::uint32_t a_itemIndex); 
-    std::string GetJuryRiggingDataString(std::uint16_t a_targetUID);
-    std::string GetJuryRiggingDataStringImpl(std::uint16_t a_targetUID, std::uint16_t a_excludeUID);
-    bool ExecuteJuryRigging(std::uint16_t a_targetUID, std::uint16_t a_materialUID);
-
-    void InjectConditionSystemCallback(Scaleform::GFx::Movie* movie);
-    void RefreshExamineMenuButtons(Scaleform::GFx::Movie* movie);
+    void OpenEquippedRepair(const FUSIONHUD_Api& host);
+    void OpenFusionJuryRigging(const FUSIONHUD_Api& host, RE::TESBoundObject* object,
+        const RE::ExtraDataList* extra, std::uint32_t stackIndex);
+    void FusionJuryRiggingAction(std::uint64_t revision, std::string_view action, std::uint32_t row);
     
 
     // =========================================================================

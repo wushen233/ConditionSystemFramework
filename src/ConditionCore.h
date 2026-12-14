@@ -12,7 +12,8 @@
 #include <F4SE/Interfaces.h>
 #include <new>
 
-namespace RE { class Actor; class TESObjectREFR; class TESHitEvent; class BGSInventoryItem; class TESBoundObject; class TESObjectWEAP; class TESObjectARMO; class TESForm; class ExtraDataList; }
+namespace RE { class Actor; class ActorValueInfo; class HitData; class TESObjectREFR; class TESHitEvent; class BGSInventoryItem; class TESBoundObject; class TESObjectWEAP; class TESObjectARMO; class TESForm; class ExtraDataList; }
+namespace fusionframework::damage { struct HealthHit; }
 
 namespace ConditionSystem
 {
@@ -20,12 +21,7 @@ namespace ConditionSystem
     // 模块 1：全局耐久度阈值常量 (绝对安全引擎交互设定)
     // =========================================================================
 
-    // 10x 耐久编码方案：0.1 healthExtra = 100% 耐久
-    // 0.0=0%, 0.1=100%, 0.5=500%, 0.89=890%(上限)
-    // 引擎默认健康值为 ~1.0（未初始化物品），通过阈值区分
-    constexpr float ENGINE_DEFAULT_HEALTH_THRESHOLD = 0.9f;
-
-    // 护甲最低安全耐久值（压缩后 ExtraHealth）
+    // 护甲最低安全耐久值（ExtraHealth）
     // 当护甲耐久归零时，钳制在此值，使其刚好不触发引擎的禁止装备机制
     constexpr float ARMOR_MIN_ENGINE_HEALTH = 0.0001f;
 
@@ -37,48 +33,20 @@ namespace ConditionSystem
     struct MCMSettings {
         std::atomic<bool> enableLogging{ false };
 
-        std::atomic<bool> enable{ true };
-        // 0 = Scaleform/SWF HUD (default), 1 = PrismaUI HUD.
-        std::atomic<int> widgetBackend{ 0 };
-        // Kept as a compatibility mirror for older callers/config migration.
-        std::atomic<bool> usePrismaUI{ false };
-        // Per-widget backends: 0 = PrismaUI, 1 = Scaleform/SWF.
-        std::atomic<int> unjamWidgetBackend{ 0 };
-        std::atomic<int> heatWidgetBackend{ 0 };
-        // SWF-only CND bar style: 0 = Fallout 4 FLA style, 1 = Fallout: New Vegas style.
-        std::atomic<int> swfCndStyle{ 0 };
-        std::atomic<float> x{ 975.0f };
-        std::atomic<float> y{ 667.0f };
-        std::atomic<float> scale{ 1.0f };
-
-        std::atomic<bool> showWidgetText{ true };
-        std::atomic<bool> showItemCardCND{ true };
-        std::atomic<int>  itemCardCNDPosition{ 2 };
-        // Per-widget colors: 0 = HUD color, 1 = custom color.
-        std::atomic<int>  cndColorMode{ 0 };
-        std::atomic<int>  unjamColorMode{ 0 };
-        std::atomic<int>  heatColorMode{ 0 };
-        std::atomic<bool> useCustomColor{ false };
-        std::atomic<int>  customColor{ 16777215 };
-        std::atomic<float> unjamX{ 0.0f };
-        std::atomic<float> unjamY{ 0.0f };
-        std::atomic<float> unjamScale{ 1.0f };
-        // Heat coordinates use the same center-relative anchor as the unjam
-        // widget: (0, 0) is the screen center.
-        std::atomic<float> heatWidgetX{ 0.0f };
-        std::atomic<float> heatWidgetY{ 0.0f };
-        std::atomic<float> heatWidgetScale{ 1.0f };
-        std::atomic<float> juryStatsOffsetX{ 0.0f };
-        std::atomic<float> juryStatsOffsetY{ 0.0f };
-        std::atomic<float> juryStatsRowSpacing{ 92.0f };
-        std::atomic<int> juryStatsColorMode{ 0 }; // 0=标题/顶部维修项颜色, 1=材料列表文字颜色
+        std::atomic<bool> npcWear{ false };
+        std::atomic<bool> npcFaults{ false };
         std::atomic<bool> quickUnjam{ false };
+        std::atomic<float> fullUnjamDuration{ 1.5f };
 
         std::atomic<bool> randomLootDurability{ true };
         std::atomic<bool> enableWeaponCondition{ true };
         std::atomic<bool> enableArmorCondition{ true };
         std::atomic<bool> enableOverCondition{ true };
         std::atomic<bool> dialogueFullDurability{ true };
+        std::atomic<float> npcWeaponMin{ 0.40f };
+        std::atomic<float> npcWeaponMax{ 1.00f };
+        std::atomic<float> npcArmorMin{ 0.50f };
+        std::atomic<float> npcArmorMax{ 1.00f };
         std::atomic<float> weaponLootDurabilityMin{ 0.25f };
         std::atomic<float> weaponLootDurabilityMax{ 0.80f };
         std::atomic<float> armorLootDurabilityMin{ 0.35f };
@@ -126,12 +94,16 @@ namespace ConditionSystem
     bool RollForJam(float durability, WeaponMechanism a_mechanism = WeaponMechanism::Auto);
     WeaponMechanism GetWeaponMechanism(RE::TESObjectWEAP* a_weapon, RE::TESAmmo* a_ammo = nullptr, const WeaponProfile* a_profile = nullptr);
     WeaponMechanism GetEquippedWeaponMechanism();
+    bool IsWeaponFaultImmune(RE::BGSInventoryItem::Stack* stack);
+    WeaponMechanism RollReloadFault();
     bool IsEnergyWeapon(RE::TESObjectWEAP* a_weapon, RE::TESAmmo* a_ammo = nullptr);
     bool IsEquippedWeaponEnergy();
     bool IsHeatManagedWeapon(RE::TESObjectWEAP* a_weapon, RE::TESAmmo* a_ammo = nullptr);
     bool IsEquippedWeaponHeatManaged();
     void UpdateWeaponHeat(bool a_force = false);
-    void ProcessWeaponHeat(RE::Actor* a_actor);
+    void ProcessWeaponHeat(RE::Actor* a_actor, const RE::BGSInventoryItem::Stack* firedStack);
+    bool IsFrameworkWeaponWearRegistered();
+    bool IsFrameworkArmorWearRegistered();
     void StartEnergyFault();
     void UpdateEnergyFault();
     bool StartBallisticJam();
@@ -196,6 +168,7 @@ namespace ConditionSystem
     extern std::atomic<bool> g_isWeaponDrawn;
     extern std::atomic<bool> g_isUnjamming;
     extern std::atomic<float> g_unjamProgress;
+    bool IsMenuTransitionActive();
     extern std::atomic<bool> g_isRepairMenuOpen;
 
     extern std::atomic<RE::TESBoundObject*> g_hoveredObject;
@@ -212,7 +185,6 @@ namespace ConditionSystem
     extern std::atomic<std::uint16_t> g_customUIDCounter;
     extern std::atomic<std::uint16_t> g_pipboyHighlightedUID;
 
-    extern std::atomic<bool> g_initialUISyncDone;
 
     extern std::atomic<RE::BGSInventoryItem*> g_highlightedItem;
     extern std::atomic<RE::BGSInventoryItem::Stack*> g_highlightedStack;
@@ -226,9 +198,14 @@ namespace ConditionSystem
         else return ptr.get();
     }
 
-    // 10x 倍率映射：engineHealth * 10 = 真实百分比 (0-890%)
-    float GetDecompressedPct(RE::TESBoundObject* obj, float engineHealth);
-    float GetCompressedPct(RE::TESBoundObject* obj, float realPct);
+    // Condition is stored using Fusion Framework's normalized 0..2 scale.
+    bool SetExistingEngineHealth(RE::ExtraDataList& extra, float health);
+    void ResetLegacyConditionStorage();
+    bool RegisterFrameworkWeaponWear();
+    bool IsFrameworkNpcWeaponInitializationRegistered();
+    bool WriteConditionToFramework(RE::TESObjectREFR& a_owner, RE::TESBoundObject* a_object,
+        RE::BGSInventoryItem::Stack* a_stack, float a_condition);
+    float NormalizeCondition(RE::TESBoundObject* obj, float engineHealth);
 
 
     // =========================================================================
@@ -243,7 +220,6 @@ namespace ConditionSystem
     void OnRevert(const F4SE::SerializationInterface* a_intfc);
     void OnSave(const F4SE::SerializationInterface* a_intfc);
     void OnLoad(const F4SE::SerializationInterface* a_intfc);
-
     // 基础物品检查与信息获取
     bool ShouldShowDurability(RE::TESBoundObject* a_obj);
     bool IsRealWeaponEquipped();
@@ -253,7 +229,6 @@ namespace ConditionSystem
     // 获取绝对真实耐久（解压后）百分比与点数
     float GetEquippedWeaponDurabilityPercent();
     float GetEquippedWeaponDurabilityPoints();
-    float GetAverageEquippedArmorDurability();
     float GetItemDurabilityPercent(RE::BGSInventoryItem* a_item, std::uint32_t a_stackID);
     float GetStackDurabilityPercent(RE::TESBoundObject* a_object, RE::BGSInventoryItem::Stack* a_stack);
     // Used by hooks that already receive the exact inventory ExtraDataList.
@@ -268,15 +243,25 @@ namespace ConditionSystem
     void InitializeEquippedWeapon(RE::Actor* a_actor);
     void GrandfatherPlayerInventory();
     void RandomizeNewPlayerItems();
-    void WakeUpAndRandomizeSingleStack(RE::TESBoundObject* a_object, RE::BGSInventoryItem::Stack* a_stack, bool a_isLoot = false);
+    void WakeUpAndRandomizeSingleStack(RE::TESBoundObject* a_object, RE::BGSInventoryItem::Stack* a_stack,
+        bool a_isLoot = false, RE::TESObjectREFR* a_owner = nullptr);
+    float GenerateInitialDurabilityCondition(RE::TESBoundObject* a_object, bool a_isLoot, RE::TESObjectREFR* owner);
+    bool IsLootContainer(RE::TESObjectREFR& ref);
+    void RecordNpcDeath(RE::TESObjectREFR& actor);
+    void ClearNpcDeaths();
     void RandomizeInventoryDurability(RE::TESObjectREFR* a_refr);
     void RandomizeWorldObject(RE::TESObjectREFR* a_refr, RE::TESBoundObject* a_obj);
-    void UpdateHUDDurabilityWidget(float a_percent, float a_points, bool a_forceUpdate = false);
 
     // 获取武器性能衰减倍率（基于当前耐久度）
     // mode 0: NV阶梯式 - 高于阈值满效, 低于阈值阶梯递减
     // mode 1: FO76线性式 - 从100%线性衰减到linearMinMult
     float GetWeaponDegradationMultiplier(float durabilityPercent);
+    float GetWeaponDamageMultiplier(float durabilityPercent);
+    float ArmorRepairScale(float condition);
+    float GetWeaponDegradationThreshold();
+    float ConditionMarkerThreshold(RE::TESBoundObject* object);
+    void CancelFullUnjam();
+    void UpdateFullUnjam(bool paused);
 
     // 跨模块工具函数
     std::string GameUTF8ToLocal(const char* utf8Str);
@@ -289,7 +274,8 @@ namespace ConditionSystem
 
     // 扣血（磨损）核心分发逻辑
     void DeductEquippedWeaponDurability(RE::Actor* a_actor, bool a_requireMelee);
-    void DeductEquippedArmorDurability(RE::Actor* a_actor, const RE::TESHitEvent& a_event);
+    void DeductEquippedArmorDurability(RE::Actor* a_actor, const RE::TESHitEvent& a_event, std::uint64_t hitId);
+    float ProcessPlayerArmorHit(const fusionframework::damage::HealthHit& a_hit);
 
     void TriggerFullUnjam(RE::Actor* a_actor);
 }

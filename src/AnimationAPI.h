@@ -1,12 +1,13 @@
 #pragma once
 
 #include <cstdint>
+#include "ExternalAPIMessageRouting.h"
 
 namespace ConditionSystem::AnimationAPI
 {
     inline constexpr std::uint32_t kVersion = 1;
-    inline constexpr std::uint32_t kMessage_RequestInterface = 'CSAI';
-    inline constexpr std::uint32_t kMessage_ProvideInterface = 'CSAO';
+    inline constexpr std::uint32_t kMessage_RequestInterface = ExternalAPI::kAnimationRequest;
+    inline constexpr std::uint32_t kMessage_ProvideInterface = ExternalAPI::kAnimationResponse;
 
     struct State
     {
