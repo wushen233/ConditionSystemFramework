@@ -4,37 +4,21 @@
   "schemaVersion": 3,
   "module": "Repair.JuryRigging",
   "ProviderPriority": 100,
-  "DisplaySkill": {
-    "Type": "AV",
-    "Plugin": "MySkillMod.esp",
-    "FormID": "0x000FA0",
-    "ScaleFactor": 1.0
-  },
-  "RepairEfficiency": {
-    "Type": "FNV",
-    "Skill": {
-      "Type": "AV",
-      "Plugin": "MySkillMod.esp",
-      "FormID": "0x000FA0"
-    },
-    "BaseBonus": 0.05,
-    "LowerConditionMultiplier": 0.05,
-    "SkillMultiplier": 0.0015
-  },
   "JuryRiggingRules": [
     {
       "RuleName": "Same Weapon Handling",
       "Priority": 100,
       "MaterialConditionMultiplier": 1.0,
       "RequiredSkill": {
-        "Type": "Perk",
+        "Type": "AV",
         "Plugin": "MySkillMod.esp",
-        "FormID": "0x000130"
+        "FormID": "0x000FA0",
+        "ScaleFactor": 1.0
       },
-      "SkillThresholds": [{ "threshold": 1.0, "maxValue": 1.0 }],
+      "SkillThresholds": [{ "threshold": 25.0, "maxValue": 1.0 }],
       "AppliesTo": {
         "target": { "all": ["weapon"], "none": ["Weapon.Flag.Ignore"] },
-        "material": { "all": ["weapon"], "none": ["Weapon.Flag.Ignore"] }
+        "material": { "all": ["weapon"], "none": ["Weapon.Flag.Ignore", "Weapon.Flag.NoDonor"] }
       },
       "Compatibility": {
         "all": [{ "type": "sameGroup", "group": "Weapon.Handling" }]

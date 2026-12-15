@@ -1,0 +1,79 @@
+{
+    __meta__ = {
+        version = "1.0"
+    },
+    ["windows|x64"] = {
+        ["cmake#f56260b5"] = {
+            repo = {
+                branch = "master",
+                commit = "2eedd731d1e7e377bc0eea970b9f0c120ca5f00d",
+                url = "https://gitee.com/tboox/xmake-repo.git"
+            },
+            version = "4.3.4"
+        },
+        ["imgui v1.92.7#9b8c912a"] = {
+            repo = {
+                branch = "master",
+                commit = "f8fc7e8ff6172e9c8f7404eee4cd059624984957",
+                url = "https://gitee.com/tboox/xmake-repo.git"
+            },
+            version = "v1.92.7"
+        },
+        ["microsoft-detours 2023.6.8#f56260b5"] = {
+            repo = {
+                branch = "master",
+                commit = "2eedd731d1e7e377bc0eea970b9f0c120ca5f00d",
+                url = "https://gitee.com/tboox/xmake-repo.git"
+            },
+            version = "2023.6.8"
+        },
+        ["minhook v1.3.4#f56260b5"] = {
+            repo = {
+                branch = "master",
+                commit = "2eedd731d1e7e377bc0eea970b9f0c120ca5f00d",
+                url = "https://gitee.com/tboox/xmake-repo.git"
+            },
+            version = "v1.3.4"
+        },
+        ["ninja#f56260b5"] = {
+            repo = {
+                branch = "master",
+                commit = "2eedd731d1e7e377bc0eea970b9f0c120ca5f00d",
+                url = "https://gitee.com/tboox/xmake-repo.git"
+            },
+            version = "v1.13.2"
+        },
+        ["nlohmann_json v3.12.0#f56260b5"] = {
+            repo = {
+                branch = "master",
+                commit = "2eedd731d1e7e377bc0eea970b9f0c120ca5f00d",
+                url = "https://gitee.com/tboox/xmake-repo.git"
+            },
+            version = "v3.12.0"
+        },
+        ["spdlog v1.16.0#09c8c173"] = {
+            repo = {
+                branch = "master",
+                commit = "2eedd731d1e7e377bc0eea970b9f0c120ca5f00d",
+                url = "https://gitee.com/tboox/xmake-repo.git"
+            },
+            version = "v1.16.0"
+        },
+        ["tinyxml2 11.0.0#f56260b5"] = {
+            repo = {
+                branch = "master",
+                commit = "2eedd731d1e7e377bc0eea970b9f0c120ca5f00d",
+                url = "https://gitee.com/tboox/xmake-repo.git"
+            },
+            version = "11.0.0"
+        },
+        ["toml11 v4.4.0#f56260b5"] = {
+            repo = {
+                branch = "master",
+                commit = "f8fc7e8ff6172e9c8f7404eee4cd059624984957",
+                url = "https://gitee.com/tboox/xmake-repo.git"
+            },
+            version = "v4.4.0"
+        }
+    }
+}

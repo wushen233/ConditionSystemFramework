@@ -25,36 +25,6 @@ static bool g_hooksInstalled = false;
 static bool g_profilesLoadedAtGameDataReady = false;
 
 
-static const char* F4SEMessageName(std::uint32_t a_type)
-{
-    switch (a_type) {
-    case F4SE::MessagingInterface::kPostLoad:
-        return "PostLoad";
-    case F4SE::MessagingInterface::kPostPostLoad:
-        return "PostPostLoad";
-    case F4SE::MessagingInterface::kInputLoaded:
-        return "InputLoaded";
-    case F4SE::MessagingInterface::kNewGame:
-        return "NewGame";
-    case F4SE::MessagingInterface::kPreLoadGame:
-        return "PreLoadGame";
-    case F4SE::MessagingInterface::kPostLoadGame:
-        return "PostLoadGame";
-    case F4SE::MessagingInterface::kPreSaveGame:
-        return "PreSaveGame";
-    case F4SE::MessagingInterface::kPostSaveGame:
-        return "PostSaveGame";
-    case F4SE::MessagingInterface::kDeleteGame:
-        return "DeleteGame";
-    case F4SE::MessagingInterface::kGameLoaded:
-        return "GameLoaded";
-    case F4SE::MessagingInterface::kGameDataReady:
-        return "GameDataReady";
-    default:
-        return "Unknown";
-    }
-}
-
 namespace
 {
     void OnConditionAPIMessage(F4SE::MessagingInterface::Message* a_msg)
@@ -116,8 +86,6 @@ namespace
 void OnF4SEMessage(F4SE::MessagingInterface::Message* a_msg) {
     if (!a_msg) return;
 
-    REX::INFO("[CSF-BootDiag] Message begin: {} ({})", F4SEMessageName(a_msg->type), a_msg->type);
-
     if (a_msg->type == F4SE::MessagingInterface::kPostLoad) {
         ConditionSystem::OARIntegration::TryRegister();
     }
@@ -126,46 +94,33 @@ void OnF4SEMessage(F4SE::MessagingInterface::Message* a_msg) {
         ConditionSystem::OARIntegration::TryRegister();
     }
     else if (a_msg->type == F4SE::MessagingInterface::kGameLoaded) {
-        REX::INFO("[CSF-BootDiag] GameLoaded setup begin");
         if (!g_profilesLoadedAtGameDataReady) {
-            REX::INFO("[CSF-BootDiag] GameDataReady was not observed; loading profiles at GameLoaded fallback");
+            REX::INFO("[CSF] GameDataReady was not observed; loading profiles at GameLoaded fallback");
             ConditionSystem::LoadAllProfiles();
             ConditionSystem::RegisterFrameworkWeaponWear();
             ConditionSystem::Hooks::RegisterValueModifier();
             ConditionSystem::FusionHudCondition::Register();
             ConditionSystem::FusionSettings::Register();
             ConditionSystem::Hooks::RegisterFusionDamageModifiers();
-        } else {
-            REX::INFO("[CSF-BootDiag] Profiles already loaded at GameDataReady; skipping duplicate GameLoaded load");
         }
-        REX::INFO("[CSF-BootDiag] InstallSingletons begin");
+        ConditionSystem::Repair::MarkProfilesReady();
         if (!ConditionSystem::Hooks::InstallSingletons()) {
             REX::WARN("[CSF] Input interception could not be installed for this session.");
         }
-        REX::INFO("[CSF-BootDiag] GameLoaded setup end");
     }
     else if (a_msg->type == F4SE::MessagingInterface::kGameDataReady) {
         // F4SE encodes this boolean in the pointer value itself (nullptr=false,
         // non-null=true); it is not a pointer to a bool payload.
         const bool dataReady = static_cast<bool>(a_msg->data);
-        if (!dataReady) {
-            REX::INFO("[CSF-BootDiag] GameDataReady(false); waiting for loaded plugin/form data.");
-        } else if (g_profilesLoadedAtGameDataReady) {
-            REX::INFO("[CSF-BootDiag] Duplicate GameDataReady(true); profile load already completed.");
-        } else {
-        // DataHandler and loaded plugins are available here.  Classification
-        // rules resolve their FormID Lists at load time, so do not defer this
-        // to kGameLoaded: that notification is not delivered on every startup
-        // path.
-        REX::INFO("[CSF-BootDiag] Profile load at GameDataReady begin");
-        ConditionSystem::LoadAllProfiles();
-        g_profilesLoadedAtGameDataReady = true;
-        ConditionSystem::RegisterFrameworkWeaponWear();
-        ConditionSystem::Hooks::RegisterValueModifier();
-        ConditionSystem::FusionHudCondition::Register();
-        ConditionSystem::FusionSettings::Register();
-        ConditionSystem::Hooks::RegisterFusionDamageModifiers();
-        REX::INFO("[CSF-BootDiag] Profile load at GameDataReady end");
+        if (dataReady && !g_profilesLoadedAtGameDataReady) {
+            ConditionSystem::LoadAllProfiles();
+            g_profilesLoadedAtGameDataReady = true;
+            ConditionSystem::RegisterFrameworkWeaponWear();
+            ConditionSystem::Hooks::RegisterValueModifier();
+            ConditionSystem::FusionHudCondition::Register();
+            ConditionSystem::FusionSettings::Register();
+            ConditionSystem::Hooks::RegisterFusionDamageModifiers();
+            ConditionSystem::Repair::MarkProfilesReady();
         }
     }
     else if (a_msg->type == F4SE::MessagingInterface::kPostLoadGame || a_msg->type == F4SE::MessagingInterface::kNewGame) {
@@ -174,33 +129,22 @@ void OnF4SEMessage(F4SE::MessagingInterface::Message* a_msg) {
         } else {
             ConditionSystem::ResetLegacyConditionStorage();
         }
-        REX::INFO("[CSF-BootDiag] Save/NewGame setup begin hooksInstalled={}", g_hooksInstalled ? 1 : 0);
         if (!g_hooksInstalled) {
-            REX::INFO("[CSF-BootDiag] RegisterEvents begin");
             ConditionSystem::RegisterEvents();
-            REX::INFO("[CSF-BootDiag] Workbench cache begin");
             ConditionSystem::Workbench::InitializeRecipeCache();
-            REX::INFO("[CSF-BootDiag] MenuOpenClose sink begin");
             ConditionSystem::SettingsManager::GetSingleton()->InstallHook();
-            REX::INFO("[CSF-BootDiag] Settings load begin");
             ConditionSystem::SettingsManager::GetSingleton()->Load();
-            REX::INFO("[CSF-BootDiag] Repair equip sink begin");
             ConditionSystem::Repair::RegisterEquipEventSink();
             g_hooksInstalled = true;
         }
 
         if (auto task = F4SE::GetTaskInterface()) {
             task->AddTask([]() {
-                REX::INFO("[CSF-BootDiag] SyncAfterGameLoad task begin");
                 ConditionSystem::SyncAfterGameLoad();
                 ConditionSystem::QueuePlayerArmorRatingRefresh(true);
-                REX::INFO("[CSF-BootDiag] SyncAfterGameLoad task end");
             });
         }
-        REX::INFO("[CSF-BootDiag] Save/NewGame setup end");
     }
-
-    REX::INFO("[CSF-BootDiag] Message end: {} ({})", F4SEMessageName(a_msg->type), a_msg->type);
 }
 
 namespace OGSupport {

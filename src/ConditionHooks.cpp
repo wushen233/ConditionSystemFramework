@@ -156,7 +156,6 @@ namespace ConditionSystem::Hooks
                 ConditionSystem::Workbench::SetExamineMenuOpen(a_event.opening);
                 ConditionSystem::Workbench::ClearRuntimeSelection();
                 ConditionSystem::Workbench::SetRobotWorkbenchContext(false);
-                REX::INFO("[CSF-R4] ExamineMenu opening={} legacyInjection=false", a_event.opening);
             }
             return RE::BSEventNotifyControl::kContinue;
         }
@@ -328,16 +327,51 @@ namespace ConditionSystem::Hooks
         return originalValue;
     }
 
+    static bool UsesWeaponCondition(RE::TESObjectWEAP* weapon)
+    {
+        if (!weapon || !g_mcmSettings.enableWeaponCondition.load() ||
+            !g_mcmSettings.weaponConditionAffectsDamage.load() || !GetItemFlags(weapon).enableDurabilitySystem) return false;
+        const auto type = weapon->weaponData.type.get();
+        return type != RE::WEAPON_TYPE::kGrenade && type != RE::WEAPON_TYPE::kMine;
+    }
+
+    float PreviewConditionFactor(RE::TESBoundObject* object, float condition)
+    {
+        return object && UsesWeaponCondition(object->As<RE::TESObjectWEAP>()) ?
+            GetWeaponDamageMultiplier(condition) : 1.0f;
+    }
+
+    extern "C" __declspec(dllexport) float CSF_CardConditionFactorV1(RE::TESBoundObject* object, RE::ExtraDataList* extra) noexcept
+    {
+        try {
+            if (!object || !UsesWeaponCondition(object->As<RE::TESObjectWEAP>())) return 1.f;
+            float condition = 1.f;
+            if (extra) {
+                RE::BSAutoReadLock lock{extra->extraRWLock};
+                condition = GetExtraDataDurabilityPercent(object, extra);
+            }
+            return GetWeaponDamageMultiplier(condition);
+        } catch (...) {
+            return 1.f;
+        }
+    }
+
+    float PreviewSkillFactor(RE::TESBoundObject* object, RE::ExtraDataList* extra, bool equipped)
+    {
+        using Factor = float (*)(RE::TESBoundObject*, RE::ExtraDataList*, std::uint32_t) noexcept;
+        static const auto factor = []() -> Factor {
+            auto module = GetModuleHandleW(L"WeaponRequirementsFramework.dll");
+            return module ? reinterpret_cast<Factor>(GetProcAddress(module, "WRF_CardSkillFactorV1")) : nullptr;
+        }();
+        return factor ? factor(object, extra, equipped ? 1u : 0u) : 1.f;
+    }
+
     static float FusionWeaponDamageFactor(const RE::HitData& hit, RE::Actor* aggressor, bool typed)
     {
         auto* player = RE::PlayerCharacter::GetSingleton();
-        if (!player || aggressor != player || !player->currentProcess ||
-            !ConditionSystem::g_mcmSettings.enableWeaponCondition.load() ||
-            !ConditionSystem::g_mcmSettings.weaponConditionAffectsDamage.load()) return 1.0f;
+        if (!player || aggressor != player || !player->currentProcess) return 1.0f;
         auto* weapon = hit.weapon.object ? hit.weapon.object->As<RE::TESObjectWEAP>() : nullptr;
-        if (!weapon || !ConditionSystem::GetItemFlags(weapon).enableDurabilitySystem) return 1.0f;
-        const auto type = weapon->weaponData.type.get();
-        if (type == RE::WEAPON_TYPE::kGrenade || type == RE::WEAPON_TYPE::kMine) return 1.0f;
+        if (!UsesWeaponCondition(weapon)) return 1.0f;
 
         const auto selected = fusionframework::condition::SelectEquippedWeapon(
             *player, hit.weapon, hit.equipIndex.index);
@@ -426,16 +460,7 @@ namespace ConditionSystem::Hooks
     {
         static const bool physical = fusionframework::damage::AddHitModifier(100, FusionPhysicalDamage);
         static const bool typed = fusionframework::damage::AddTypedModifier(100, FusionTypedDamage);
-        static const bool health = [] {
-            const auto module = ::GetModuleHandleW(L"FusionFramework.dll");
-            using Layout = std::uint32_t (*)();
-            const auto layout = module ? reinterpret_cast<Layout>(::GetProcAddress(module, "FusionFramework_HealthHitLayout")) : nullptr;
-            if (!layout || layout() != sizeof(fusionframework::damage::HealthHit)) {
-                REX::WARN("[CSF] HealthHit.source unavailable. Per-part armor resistance disabled.");
-                return false;
-            }
-            return fusionframework::damage::AddHealthModifier(100, FusionHealthDiagnostic);
-        }();
+        static const bool health = fusionframework::damage::AddHealthModifier(100, FusionHealthDiagnostic);
         healthWearActive.store(health, std::memory_order_release);
         REX::INFO("[CSF][Wear] R48 provider={}", health ? "HealthHit" : "TESHitEvent");
         if (physical && typed && health) {

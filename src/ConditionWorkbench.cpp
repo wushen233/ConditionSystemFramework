@@ -1,10 +1,12 @@
 #include "pch.h"
+#include "PapyrusEvents.h"
 #include "ConditionWorkbench.h"
 #include "InspectRepair.h"
 #include "ConditionCore.h"
 #include "ConditionMarker.h"
 #include "Repair/RepairSystem.h"
 #include "Repair/RepairName.h"
+#include "Repair/RepairSettlement.h"
 #include "Translation.h" 
 #include "RE/E/ExamineMenu.h"
 #include <fusionframework/Condition.h>
@@ -18,6 +20,34 @@ namespace ConditionSystem::Workbench
     std::atomic<void*> g_hoveredStack{ nullptr };
     std::atomic_bool g_isRobotWorkbench{ false };
     static std::atomic_bool g_isExamineMenuOpen{ false };
+    static std::atomic_bool repairMode{};
+    static std::atomic_uint64_t previewEpoch{};
+    bool RepairMode() { return repairMode.load(); }
+    void ToggleMode() {
+        repairMode.store(!RepairMode());
+        ScriptEvents::Menu("workbench", RepairMode());
+        ++previewEpoch;
+        CS_LOG("[CSF-WB] repair mode={}", RepairMode());
+    }
+    static std::atomic_uint32_t entryTarget{};
+    static std::atomic_uint64_t entryDeadline{};
+
+    void QueueEntry(std::uint32_t id)
+    {
+        entryDeadline.store(GetTickCount64() + 5000);
+        entryTarget.store(id);
+    }
+
+    void ConsumeEntry(std::uint32_t id)
+    {
+        const auto target = entryTarget.exchange(0);
+        if (!target || target != id || GetTickCount64() > entryDeadline.load()) return;
+        repairMode.store(true);
+        ScriptEvents::Menu("workbench", true);
+        ++previewEpoch;
+        CS_LOG("[CSF-WB] direct repair ref={:08X}", id);
+    }
+
     static std::atomic_uint64_t g_examineMenuGeneration{ 0 };
 
     struct WorkbenchTarget
@@ -27,7 +57,7 @@ namespace ConditionSystem::Workbench
     };
     
     static std::vector<RepairMaterial> g_pendingCosts; 
-    static WorkbenchTarget g_pendingRepairTarget;
+    static std::optional<fusionframework::condition::EquipmentSelection> g_pendingRepairTarget;
     static std::mutex s_costMutex;
 
     struct WorkbenchRepairKitOption
@@ -65,6 +95,9 @@ namespace ConditionSystem::Workbench
     void SetExamineMenuOpen(bool a_open)
     {
         CloseFusionWorkbench();
+        if (!a_open) entryTarget.store(0);
+        repairMode.store(false);
+        ScriptEvents::Menu("workbench", false);
         g_examineMenuGeneration.fetch_add(1, std::memory_order_acq_rel);
         g_isExamineMenuOpen.store(a_open, std::memory_order_release);
 
@@ -508,7 +541,8 @@ namespace ConditionSystem::Workbench
         auto player = RE::PlayerCharacter::GetSingleton();
         if (!player || !player->inventoryList) return nullptr;
 
-        RE::BGSInventoryItem::Stack* fallbackStack = nullptr;
+        RE::BGSInventoryItem::Stack* matched = nullptr;
+        bool ambiguous = false;
         for (auto& item : player->inventoryList->data) {
             if (item.object == a_obj) {
                 for (auto stack = item.stackData.get(); stack; stack = stack->nextStack.get()) {
@@ -526,13 +560,16 @@ namespace ConditionSystem::Workbench
                     if (isInstanceMatch) {
                         float ghostHealth = ConditionSystem::GetVisualDurabilityPercent(a_obj, a_ghostStack);
                         float realHealth = ConditionSystem::GetVisualDurabilityPercent(a_obj, stack);
-                        if (std::abs(ghostHealth - realHealth) < 0.001f) return stack; 
+                        if (std::abs(ghostHealth - realHealth) < 0.001f) {
+                            if (matched) ambiguous = true;
+                            matched = stack;
+                        }
                     }
-                    if (!fallbackStack) fallbackStack = stack;
+
                 }
             }
         }
-        return fallbackStack;
+        return ambiguous ? nullptr : matched;
     }
 
     static std::optional<fusionframework::condition::EquipmentSelection> SelectFrameworkStack(
@@ -629,14 +666,10 @@ namespace ConditionSystem::Workbench
             }
             if (!result.stack) {
                 for (auto s = item.stackData.get(); s; s = s->nextStack.get()) {
-                    if (s->IsEquipped() == a_isEquipped) {
-                        result.stack = s;
-                        break;
-                    }
+                    if (!s->count || s->IsEquipped() != a_isEquipped) continue;
+                    if (result.stack) return {};
+                    result.stack = s;
                 }
-            }
-            if (!result.stack) {
-                result.stack = item.stackData.get();
             }
             break;
         }
@@ -757,7 +790,7 @@ namespace ConditionSystem::Workbench
         const bool materialSupported = a_supported && ConditionSystem::g_mcmSettings.enableWorkbenchMaterialRepair.load();
         const bool kitSupported = a_supported && ConditionSystem::g_mcmSettings.enableRepairKits.load();
 
-        REX::INFO("[CSF-Workbench] Queueing repair-button state supported={} material={} kits={} enabled={} count={}",
+        CS_LOG("[CSF-Workbench] Queueing repair-button state supported={} material={} kits={} enabled={} count={}",
             a_supported ? 1 : 0, materialSupported ? 1 : 0, kitSupported ? 1 : 0,
             (a_enabled && kitSupported) ? 1 : 0, a_totalCount);
 
@@ -912,7 +945,7 @@ namespace ConditionSystem::Workbench
         RE::TESBoundObject* pObj = target.object;
         RE::BGSInventoryItem::Stack* pRealStack = target.stack;
         const bool supported = pObj && pRealStack && IsWorkbenchRepairTargetSupported(pObj);
-        REX::INFO("[CSF-Workbench] Resolve repair-button target formID={:08X} fallback={} object={:08X} stack={} supported={}",
+        CS_LOG("[CSF-Workbench] Resolve repair-button target formID={:08X} fallback={} object={:08X} stack={} supported={}",
             a_formID, usedFallback ? 1 : 0, pObj ? pObj->GetFormID() : 0, pRealStack ? 1 : 0, supported ? 1 : 0);
         if (supported) {
             totalCount = CountApplicableRepairKits(pObj);
@@ -932,7 +965,9 @@ namespace ConditionSystem::Workbench
         auto target = ResolveHoveredWorkbenchTarget();
         RE::TESBoundObject* pObj = target.object;
         RE::BGSInventoryItem::Stack* pRealStack = target.stack;
-        if (!pObj || !pRealStack) {
+        auto* owner = RE::PlayerCharacter::GetSingleton();
+        const auto snapshot = owner ? SelectFrameworkStack(*owner, pObj, pRealStack) : std::nullopt;
+        if (!snapshot || snapshot->stack.get() != pRealStack) {
             {
                 std::lock_guard<std::mutex> lock(s_costMutex);
                 g_pendingCosts.clear();
@@ -958,11 +993,11 @@ namespace ConditionSystem::Workbench
         float currentHealthPct = ConditionSystem::GetVisualDurabilityPercent(pObj, pRealStack);
         float maxRepairLimit = ConditionSystem::GetWorkbenchRepairLimit(pObj, pRealStack->extra.get());
         if (!std::isfinite(currentHealthPct) || currentHealthPct < 0.0f) {
-            REX::WARN("[DEBUG-WB-b673] Invalid current condition for {:08X}: {}; using 1.0.", pObj->GetFormID(), currentHealthPct);
+            REX::WARN("[CSF-WB] Invalid current condition for {:08X}: {}; using 1.0.", pObj->GetFormID(), currentHealthPct);
             currentHealthPct = 1.0f;
         }
         if (!std::isfinite(maxRepairLimit) || maxRepairLimit < 0.0f) {
-            REX::WARN("[DEBUG-WB-b673] Invalid repair limit for {:08X}: {}; using 1.0.", pObj->GetFormID(), maxRepairLimit);
+            REX::WARN("[CSF-WB] Invalid repair limit for {:08X}: {}; using 1.0.", pObj->GetFormID(), maxRepairLimit);
             maxRepairLimit = 1.0f;
         }
 
@@ -975,7 +1010,7 @@ namespace ConditionSystem::Workbench
             std::lock_guard<std::mutex> lock(s_costMutex);
             // Confirm callbacks run after Scaleform has had time to update its
             // hover state. Bind costs, kits, and execution to this exact stack.
-            g_pendingRepairTarget = target;
+            g_pendingRepairTarget = snapshot;
             if (currentHealthPct < maxRepairLimit - 0.001f && ConditionSystem::g_mcmSettings.enableWorkbenchMaterialRepair.load()) {
                 float damagePct = maxRepairLimit - currentHealthPct;
                 g_pendingCosts = CalculateRepairCost(pObj, pRealStack, damagePct);
@@ -1019,8 +1054,8 @@ namespace ConditionSystem::Workbench
 
         std::string costData = std::to_string(maxRepairLimit) + ";" + materialData + "@@@" + kitData;
 
-        REX::INFO("[DEBUG-WB-b673] SendRepairCost form={:08X} health={} limit={} payload='{}'",
-            pObj->GetFormID(), currentHealthPct, maxRepairLimit, costData);
+        CS_LOG("[CSF-WB] SendRepairCost form={:08X} health={} limit={} bytes={}",
+            pObj->GetFormID(), currentHealthPct, maxRepairLimit, costData.size());
         SendRepairKitButtonStateValues(repairKitButtonEnabled, repairKitButtonCount);
         QueueRepairCostToUI(std::move(costData));
     }
@@ -1045,6 +1080,8 @@ namespace ConditionSystem::Workbench
             std::vector<materials::Cost> payment;
             std::vector<WorkbenchRepairKitOption> kits;
             bool affordable{};
+            std::vector<RE::TESBoundObject*> missing;
+            bool untag{};
         };
         struct Panel
         {
@@ -1078,7 +1115,7 @@ namespace ConditionSystem::Workbench
             }
             blockedInput = BenchInput{menu.get(), children.GetBoolean(), mouse.GetBoolean(), menu->inputEventHandlingEnabled};
             menu->inputEventHandlingEnabled = false;
-            REX::INFO("[CSF-WB] R22 blocked inventory input");
+            CS_LOG("[CSF-WB] R22 blocked inventory input");
             return true;
         }
 
@@ -1096,7 +1133,7 @@ namespace ConditionSystem::Workbench
             if (menu->menuObj.IsObject() && menu->menuObj.GetMember("InventoryBase_mc", &base) && base.IsDisplayObject()) {
                 const bool mouse = base.SetMember("mouseEnabled", Scaleform::GFx::Value{saved.mouse});
                 const bool children = base.SetMember("mouseChildren", Scaleform::GFx::Value{saved.children});
-                REX::INFO("[CSF-WB] R22 restored inventory input mouse={} children={}", mouse, children);
+                CS_LOG("[CSF-WB] R22 restored inventory input mouse={} children={}", mouse, children);
             }
         }
         std::uint64_t serial = 1ULL << 63;
@@ -1151,7 +1188,7 @@ namespace ConditionSystem::Workbench
                 current->count != saved.count || current->health != saved.health ||
                 !fusionframework::condition::SelectionIsCurrent(*current)) return {};
             if (current->instance != saved.instance)
-                REX::INFO("[CSF-WB] Reacquired original stack after instance refresh, form={:08X}", saved.object->GetFormID());
+                CS_LOG("[CSF-WB] Reacquired original stack after instance refresh, form={:08X}", saved.object->GetFormID());
             return current;
         }
 
@@ -1180,7 +1217,7 @@ namespace ConditionSystem::Workbench
                     REX::WARN("[CSF-WB] Cancel: quoted stack invalid form={:08X} background={:08X}", saved.object->GetFormID(), background);
                     return {};
                 }
-                REX::INFO("[CSF-WB] R21 confirmed quoted stack form={:08X} background={:08X} revision={}",
+                CS_LOG("[CSF-WB] R21 confirmed quoted stack form={:08X} background={:08X} revision={}",
                     saved.object->GetFormID(), background, p.revision);
             }
             if (!current || current->object != saved.object || current->stack != saved.stack) {
@@ -1200,7 +1237,7 @@ namespace ConditionSystem::Workbench
                     saved.count, current->count, saved.health, current->health, sameInstance, sameExtra);
                 return {};
             }
-            if (!sameInstance) REX::INFO("[CSF-WB] Refreshed instance on unchanged stack and extra data");
+            if (!sameInstance) CS_LOG("[CSF-WB] Refreshed instance on unchanged stack and extra data");
             return current;
         }
 
@@ -1230,6 +1267,13 @@ namespace ConditionSystem::Workbench
                 q.have[i] = DisplayCount(line.have);
             }
             q.affordable = quote.affordable;
+            if (auto* favorites = RE::FavoritesManager::GetSingleton()) {
+                for (std::size_t i = 0; i < q.costs.size(); ++i)
+                    if (q.have[i] < q.costs[i].requiredCount) q.missing.push_back(q.costs[i].componentForm);
+                q.untag = !q.missing.empty() && std::ranges::all_of(q.missing, [&](auto* component) {
+                    return favorites->favoritedComponents.find(component) != favorites->favoritedComponents.end();
+                });
+            }
         }
 
         bool SettleMaterials(const Selection& target, const Quote& q, std::uint64_t generation)
@@ -1254,7 +1298,7 @@ namespace ConditionSystem::Workbench
             using Result = materials::SpendResult;
             const auto result = materials::Spend(*menu, q.payment, write);
             if (result == Result::Spent) {
-                REX::INFO("[CSF-WB] Fusion Spend completed, components={}", q.payment.size());
+                CS_LOG("[CSF-WB] Fusion Spend completed, components={}", q.payment.size());
                 return true;
             }
             if (result == Result::Unbalanced) {
@@ -1319,6 +1363,11 @@ namespace ConditionSystem::Workbench
             FUSIONHUD_RepairFrame frame{sizeof(frame), p.revision, title.c_str(), "", "", std::uint32_t(rows.size()),
                 rows.data(), 1, q.before, count, ways.data()};
             frame.size = (std::min)(frame.size, host.repairFrameSize);
+            std::string alternate;
+            if (!p.kits && !q.missing.empty() && FUSIONHUD_HAS(FUSIONHUD_RepairFrame, &frame, alternateLabel)) {
+                alternate = q.untag ? LOC("$CSF_UntagMissing") : LOC("$CSF_TagMissing");
+                frame.alternateLabel = alternate.c_str();
+            }
             SetConditionMarker(frame, p.target.object);
             host.repairShow(provider, &frame);
         }
@@ -1327,59 +1376,89 @@ namespace ConditionSystem::Workbench
     void CloseFusionWorkbench()
     {
         if (!panel) return;
+        ++previewEpoch;
         ResetPanel();
         if (auto* host = fusionhud::FindHost(); host && host->repairHide) host->repairHide(provider);
     }
 
-    int InspectKitCount(std::uintptr_t object, std::uintptr_t extra, float condition)
+    const Preview& RepairPreview(std::uintptr_t object, std::uintptr_t extra, float condition, bool bench)
     {
-        // Only the UI thread owns the cache key. Publish a count only for the matching request.
-        static std::atomic_uint64_t result{};
-        static std::uint32_t request{};
+        static Preview cached;
+        static std::chrono::steady_clock::time_point pendingUntil{};
+        static std::uint64_t request{};
         static std::uintptr_t lastObject{}, lastExtra{};
-        static std::uint64_t lastGeneration{};
+        static std::uint64_t lastGeneration{}, lastEpoch{};
         static float lastCondition{};
+        static bool lastBench{};
         static std::chrono::steady_clock::time_point next{};
         const auto generation = g_examineMenuGeneration.load();
+        const auto epoch = previewEpoch.load();
         const auto now = std::chrono::steady_clock::now();
-        if (object != lastObject || extra != lastExtra || generation != lastGeneration || condition != lastCondition) {
+        if (object != lastObject || extra != lastExtra || generation != lastGeneration ||
+            condition != lastCondition || bench != lastBench || epoch != lastEpoch) {
+            const bool keepButtons = bench && lastBench && generation == lastGeneration && epoch == lastEpoch;
             lastObject = object;
             lastExtra = extra;
             lastGeneration = generation;
             lastCondition = condition;
+            lastBench = bench;
+            lastEpoch = epoch;
+            // The game thread revalidates the selected stack and quote on every action.
+            const auto tools = cached.tools;
+            const auto available = cached.available;
+            cached = {};
+            pendingUntil = {};
+            if (keepButtons) {
+                cached.tools = tools;
+                cached.available = available;
+                pendingUntil = now + std::chrono::milliseconds(150);
+            }
             next = {};
-            result.store(0);
+            ++request;
         }
-        if (now >= next) {
-            auto* tasks = F4SE::GetTaskInterface();
-            if (!tasks) return -1;
+        auto* tasks = F4SE::GetTaskInterface();
+        if (tasks && now >= next) {
             next = now + std::chrono::seconds(1);
-            const auto token = std::uint64_t(++request) << 32;
-            result.store(token | (result.load() & 0xffffffffULL));
-            tasks->AddTask([object, extra, generation, token] {
+            tasks->AddTask([object, extra, generation, epoch, token = ++request, bench, tasks] {
                 auto* player = RE::PlayerCharacter::GetSingleton();
                 if (!player || generation != g_examineMenuGeneration.load() || !IsExamineMenuOpen() || panel) return;
                 bool inspect{};
                 auto target = SelectedEquipment(*player, inspect);
-                if (!target || !inspect || reinterpret_cast<std::uintptr_t>(target->object) != object ||
+                if (!target || inspect == bench || reinterpret_cast<std::uintptr_t>(target->object) != object ||
                     reinterpret_cast<std::uintptr_t>(target->stack->extra.get()) != extra) return;
-                auto quote = MakeQuote(*target, true);
-                int count = 0;
-                for (const auto& kit : quote.kits) count += kit.count;
-                auto expected = result.load();
-                if ((expected >> 32) == (token >> 32))
-                    result.compare_exchange_strong(expected, token | std::uint32_t(count + 1));
+                const auto q = MakeQuote(*target, inspect);
+                Preview view;
+                view.available = q.after > q.before && q.affordable;
+                view.missing = !q.missing.empty();
+                view.untag = q.untag;
+                for (const auto& kit : q.kits) view.tools += kit.count;
+                auto* favorites = RE::FavoritesManager::GetSingleton();
+                for (std::size_t i = 0; i < q.costs.size(); ++i) {
+                    const auto& cost = q.costs[i];
+                    const bool tagged = favorites && favorites->favoritedComponents.find(cost.componentForm) != favorites->favoritedComponents.end();
+                    view.lines.push_back({cost.componentName, cost.requiredCount, q.have[i], tagged});
+                }
+                tasks->AddUITask([generation, epoch, token, view = std::move(view)] {
+                    if (generation == g_examineMenuGeneration.load() && epoch == previewEpoch.load() && token == request) {
+                        cached = view;
+                        pendingUntil = {};
+                    }
+                });
             });
         }
-        return static_cast<int>(static_cast<std::uint32_t>(result.load())) - 1;
+        if (pendingUntil != std::chrono::steady_clock::time_point{} && now >= pendingUntil) {
+            cached = {};
+            pendingUntil = {};
+        }
+        return cached;
     }
 
-    void RequestFusionWorkbench(std::uintptr_t expectedObject, std::uintptr_t expectedExtra)
+    void RequestFusionWorkbench(std::uintptr_t expectedObject, std::uintptr_t expectedExtra, bool tools, bool tag, bool untag)
     {
         const auto generation = g_examineMenuGeneration.load();
         auto* tasks = F4SE::GetTaskInterface();
         if (!tasks) return;
-        tasks->AddTask([generation, expectedObject, expectedExtra] {
+        tasks->AddTask([generation, expectedObject, expectedExtra, tools, tag, untag] {
             auto* player = RE::PlayerCharacter::GetSingleton();
             auto* host = fusionhud::FindHost();
             if (!player || !host || panel || generation != g_examineMenuGeneration.load() || !IsExamineMenuOpen()) return;
@@ -1391,22 +1470,32 @@ namespace ConditionSystem::Workbench
             bool inspect{};
             auto target = SelectedEquipment(*player, inspect);
             if (!target) {
-                REX::INFO("[CSF-WB] No unambiguous workbench target");
+                CS_LOG("[CSF-WB] No unambiguous workbench target");
                 return;
             }
             if (!expectedObject && !inspect) return;
             if (expectedObject && (inspect || reinterpret_cast<std::uintptr_t>(target->object) != expectedObject ||
                 reinterpret_cast<std::uintptr_t>(target->stack->extra.get()) != expectedExtra)) {
-                REX::INFO("[CSF-R6] Workbench selection changed");
+                CS_LOG("[CSF-R6] Workbench selection changed");
                 return;
             }
             auto q = MakeQuote(*target, inspect);
-            const bool kits = !(q.after > q.before);
-            REX::INFO("[CSF-WB] form={:08X} before={} after={} costs={} affordable={} kits={}",
-                target->object->GetFormID(), q.before, q.after, q.costs.size(), q.affordable, q.kits.size());
-            for (std::size_t i = 0; i < q.costs.size(); ++i) {
-                REX::INFO("[CSF-WB] component={:08X} have={} need={}", q.costs[i].componentForm->GetFormID(),
-                    q.have[i], q.costs[i].requiredCount);
+            if (expectedObject && RepairMode()) {
+                if (tag) {
+                    if (!q.missing.empty() && q.untag == untag) ToggleRepairComponentsTag(q.missing, untag);
+                    ++previewEpoch;
+                    return;
+                }
+                if (!tools && (!(q.after > q.before) || !q.affordable)) return;
+            } else if (tag || tools) return;
+            const bool kits = tools || !(q.after > q.before);
+            if (g_mcmSettings.enableLogging.load()) {
+                REX::INFO("[CSF-WB] form={:08X} before={} after={} costs={} affordable={} kits={}",
+                    target->object->GetFormID(), q.before, q.after, q.costs.size(), q.affordable, q.kits.size());
+                for (std::size_t i = 0; i < q.costs.size(); ++i) {
+                    REX::INFO("[CSF-WB] component={:08X} have={} need={}", q.costs[i].componentForm->GetFormID(),
+                        q.have[i], q.costs[i].requiredCount);
+                }
             }
             if (kits && q.kits.empty()) {
                 RE::SendHUDMessage::ShowHUDMessage(inspect ? "$CSF_NoRepairToolsAvailable" : "$CSF_RepairMaxLimit", "UIActionDeny", true, true);
@@ -1428,6 +1517,27 @@ namespace ConditionSystem::Workbench
         }
         if (revision != panel->revision) return true;
         auto* host = fusionhud::FindHost();
+        if (action == "alternate") {
+            auto* player = RE::PlayerCharacter::GetSingleton();
+            if (!host || !player || !player->inventoryList || panel->kits || panel->inspect ||
+                panel->quote.missing.empty() || !IsExamineMenuOpen() || panel->generation != g_examineMenuGeneration.load())
+                return true;
+            auto target = ConfirmSelection(*player, *panel);
+            if (!target || !fusionframework::condition::SelectionIsCurrent(*target)) {
+                CloseFusionWorkbench();
+                return true;
+            }
+            auto current = MakeQuote(*target, false);
+            if (current.before != panel->quote.before || current.after != panel->quote.after) {
+                CloseFusionWorkbench();
+                return true;
+            }
+            if (current.missing == panel->quote.missing && current.untag == panel->quote.untag)
+                ToggleRepairComponentsTag(current.missing, current.untag);
+            panel->quote = MakeQuote(*target, false);
+            Present(*host);
+            return true;
+        }
         if (action == "kit" && host && !panel->kits && !panel->quote.kits.empty()) {
             panel->kits = true;
             Present(*host);
@@ -1452,9 +1562,16 @@ namespace ConditionSystem::Workbench
             const auto& kit = q.kits[row];
             if (kit.kitForm != p.quote.kits[row].kitForm || kit.repairPct != p.quote.kits[row].repairPct) return true;
             q.after = q.before + kit.repairPct;
-            if (!(q.after > q.before) || !fusionframework::condition::WriteCondition(*target, q.after).applied) return true;
+            const auto units = Repair::MaterialUnits(*player, kit.kitForm);
+            if (!units || !(q.after > q.before)) return true;
+            const auto written = fusionframework::condition::WriteCondition(*target, q.after);
+            if (!written.applied) return true;
             RE::TESObjectREFR::RemoveItemData rm(kit.kitForm, 1);
             player->RemoveItem(rm);
+            if (!Repair::VerifyRemoval(*player, kit.kitForm, units, written, q.before, q.after, true)) {
+                RE::SendHUDMessage::ShowHUDMessage(GetGameSettingText("sCannotBuildMessage", "$CSF_RepairNoMaterials"), "UIActionDeny", true, true);
+                return true;
+            }
         } else if (row || !q.affordable || !p.quote.affordable || q.after != p.quote.after ||
             !std::equal(q.costs.begin(), q.costs.end(), p.quote.costs.begin(), p.quote.costs.end(),
                 [](const auto& a, const auto& b) {
@@ -1466,12 +1583,13 @@ namespace ConditionSystem::Workbench
             RE::SendHUDMessage::ShowHUDMessage(GetGameSettingText("sCannotBuildMessage", "$CSF_RepairNoMaterials"), "UIActionDeny", true, true);
             return true;
         }
+        ScriptEvents::Changed(player, target->object, target->stack.get(), q.before, q.after, p.kits ? "kit" : "workbench", true);
         for (auto& item : player->inventoryList->data) {
             if (item.object != target->object) continue;
             NotifyInventoryItemChanged(&item);
             break;
         }
-        REX::INFO("[CSF-WB] repaired form={:08X} kit={} before={} after={}",
+        CS_LOG("[CSF-WB] repaired form={:08X} kit={} before={} after={}",
             target->object->GetFormID(), p.kits, q.before, q.after);
         RE::SendHUDMessage::ShowHUDMessage(p.kits ? "$CSF_ToolRepairDone" : "$CSF_RepairSuccess", nullptr, true, true);
         return true;
@@ -1484,18 +1602,17 @@ namespace ConditionSystem::Workbench
         auto player = RE::PlayerCharacter::GetSingleton();
         if (!player || !player->inventoryList) return;
 
-        WorkbenchTarget target;
+        std::optional<fusionframework::condition::EquipmentSelection> target;
         {
             std::lock_guard<std::mutex> lock(s_costMutex);
             target = g_pendingRepairTarget;
         }
 
-        RE::TESBoundObject* pObj = target.object;
-        if (!pObj || !target.stack || !IsWorkbenchRepairTargetSupported(pObj)) return;
-        RE::BGSInventoryItem::Stack* pRealStack = GetRealStack(pObj, target.stack);
-        if (!pRealStack) return;
-        const auto frameworkTarget = SelectFrameworkStack(*player, pObj, pRealStack);
-        if (!frameworkTarget) return;
+        if (!target || !fusionframework::condition::SelectionIsCurrent(*target)) return;
+        auto* pObj = target->object;
+        if (!IsWorkbenchRepairTargetSupported(pObj)) return;
+        auto* pRealStack = target->stack.get();
+
 
         float currentHealthPct = ConditionSystem::GetVisualDurabilityPercent(pObj, pRealStack);
         float maxRepairLimit = ConditionSystem::GetWorkbenchRepairLimit(pObj, pRealStack->extra.get());
@@ -1509,11 +1626,19 @@ namespace ConditionSystem::Workbench
         q.before = currentHealthPct;
         q.after = NormalizeCondition(pObj, maxRepairLimit);
         q.costs = CalculateRepairCost(pObj, pRealStack, maxRepairLimit - currentHealthPct);
+        {
+            std::lock_guard<std::mutex> lock(s_costMutex);
+            if (!std::equal(q.costs.begin(), q.costs.end(), g_pendingCosts.begin(), g_pendingCosts.end(),
+                [](const auto& a, const auto& b) {
+                    return a.componentForm == b.componentForm && a.requiredCount == b.requiredCount;
+                })) return;
+        }
         PlanMaterials(q);
-        if (!SettleMaterials(*frameworkTarget, q, g_examineMenuGeneration.load())) {
+        if (!SettleMaterials(*target, q, g_examineMenuGeneration.load())) {
             RE::SendHUDMessage::ShowHUDMessage(GetGameSettingText("sCannotBuildMessage", "$CSF_RepairNoMaterials"), "UIActionDeny", true, true);
             return;
         }
+        ScriptEvents::Changed(player, pObj, target->stack.get(), q.before, q.after, "workbench", true);
 
         {
             std::lock_guard<std::mutex> lock(s_costMutex);
@@ -1548,7 +1673,7 @@ namespace ConditionSystem::Workbench
         auto player = RE::PlayerCharacter::GetSingleton();
         if (!player || !player->inventoryList || a_kitID == 0) return;
 
-        WorkbenchTarget target;
+        std::optional<fusionframework::condition::EquipmentSelection> target;
         WorkbenchRepairKitOption kitOption;
         {
             std::lock_guard<std::mutex> lock(s_costMutex);
@@ -1560,21 +1685,15 @@ namespace ConditionSystem::Workbench
             kitOption = *it;
         }
 
-        RE::TESBoundObject* pObj = target.object;
-        if (!pObj || !target.stack || !IsWorkbenchRepairTargetSupported(pObj)) return;
-        RE::BGSInventoryItem::Stack* pRealStack = GetRealStack(pObj, target.stack);
-        if (!pRealStack) return;
+        if (!target || !fusionframework::condition::SelectionIsCurrent(*target)) return;
+        auto* pObj = target->object;
+        if (!IsWorkbenchRepairTargetSupported(pObj)) return;
+        auto* pRealStack = target->stack.get();
 
         if (!kitOption.kitForm) return;
 
-        bool hasKit = false;
-        for (auto& item : player->inventoryList->data) {
-            if (item.object == kitOption.kitForm && GetInventoryStackCount(item) > 0) {
-                hasKit = true;
-                break;
-            }
-        }
-        if (!hasKit) {
+        const auto units = Repair::MaterialUnits(*player, kitOption.kitForm);
+        if (!units) {
             RE::SendHUDMessage::ShowHUDMessage("$CSF_NoRepairToolsAvailable", "UIActionDeny", true, true);
             return;
         }
@@ -1594,11 +1713,16 @@ namespace ConditionSystem::Workbench
             if (alignedPercent > finalLimit) alignedPercent = finalLimit;
         }
 
-        if (!ConditionSystem::WriteConditionToFramework(*player, pObj, pRealStack,
-                ConditionSystem::NormalizeCondition(pObj, alignedPercent))) return;
-
+        const auto selected = SelectFrameworkStack(*player, pObj, pRealStack);
+        const auto applied = ConditionSystem::NormalizeCondition(pObj, alignedPercent);
+        if (!selected || selected->stack.get() != pRealStack || selected->health != currentHealthPct ||
+            !(applied > currentHealthPct)) return;
+        const auto written = fusionframework::condition::WriteCondition(*selected, applied);
+        if (!written.applied) return;
         RE::TESObjectREFR::RemoveItemData rmData(kitOption.kitForm, 1);
         player->RemoveItem(rmData);
+        const bool settled = Repair::VerifyRemoval(*player, kitOption.kitForm, units, written, currentHealthPct, applied, true);
+        if (settled) ScriptEvents::Changed(player, pObj, selected->stack.get(), currentHealthPct, applied, "kit", true);
 
         {
             std::lock_guard<std::mutex> lock(s_costMutex);
@@ -1614,6 +1738,7 @@ namespace ConditionSystem::Workbench
             }
         }
 
+        if (!settled) return;
         RE::SendHUDMessage::ShowHUDMessage("$CSF_ToolRepairDone", nullptr, true, true);
 
         auto ui = RE::UI::GetSingleton();
@@ -1787,53 +1912,20 @@ namespace ConditionSystem::Workbench
         }
     }
 
-    void ToggleRepairComponentsTag() {
-        if (IsRobotWorkbenchContext()) return;
-        if (!ConditionSystem::g_mcmSettings.enableWorkbenchMaterialRepair.load()) return;
-
-        auto favMgr = RE::FavoritesManager::GetSingleton();
-        if (!favMgr) return;
-
-        bool allMissingTagged = true;
-        bool hasMissing = false;
-
-        {
-            std::lock_guard<std::mutex> lock(s_costMutex);
-            if (g_pendingCosts.empty()) return;
-
-            for (auto& mat : g_pendingCosts) {
-            std::uint32_t playerHas = GetPlayerMaterialCount(mat.componentForm);
-            if (playerHas < mat.requiredCount) {
-                hasMissing = true;
-                if (favMgr->favoritedComponents.find(mat.componentForm) == favMgr->favoritedComponents.end()) {
-                    allMissingTagged = false; 
-                    break;
-                }
+    void ToggleRepairComponentsTag(const std::vector<RE::TESBoundObject*>& missing, bool untag)
+    {
+        auto* favorites = RE::FavoritesManager::GetSingleton();
+        if (!favorites || IsRobotWorkbenchContext() || !g_mcmSettings.enableWorkbenchMaterialRepair.load()) return;
+        auto& tagged = favorites->favoritedComponents;
+        for (auto* component : missing) {
+            auto it = tagged.find(component);
+            if (untag) {
+                if (it != tagged.end()) tagged.erase(it);
+            } else if (it == tagged.end()) {
+                RE::BSTTuple<const RE::TESBoundObject* const, std::uint32_t> entry{ component, 1u };
+                tagged.insert(entry);
             }
         }
-
-        if (!hasMissing) {
-            allMissingTagged = true;
-        }
-
-        bool targetState = !allMissingTagged; 
-
-        for (auto& mat : g_pendingCosts) {
-            if (!mat.componentForm) continue;
-
-            if (targetState) {
-                std::uint32_t playerHas = GetPlayerMaterialCount(mat.componentForm);
-                if (playerHas < mat.requiredCount) {
-                    RE::BSTTuple<const RE::TESBoundObject* const, std::uint32_t> favItem{ mat.componentForm, 1u };
-                    favMgr->favoritedComponents.insert(favItem);
-                }
-            } else {
-                auto it = favMgr->favoritedComponents.find(mat.componentForm);
-                if (it != favMgr->favoritedComponents.end()) {
-                    favMgr->favoritedComponents.erase(it);
-                }
-            }
-        }
+        CS_LOG("[CSF-WB] missing={} tagged={}", missing.size(), !untag);
     }
-}
 }

@@ -1,7 +1,8 @@
 #include "pch.h"
 #include "FusionSettings.h"
 #include "ConditionUI.h"
-#include "Translation.h"
+#include <fusionframework/Translations.h>
+#include <fusionframework/Task.h>
 #include <fusionframework/Paths.h>
 #include <fusionui/Settings.h>
 #include <fusionui/modern/Widgets.h>
@@ -51,16 +52,34 @@ namespace ConditionSystem::FusionSettings
             std::string group, label, help, first, second;
         };
 
+        std::string Translate(const char* key)
+        {
+            return key && *key ? fusionframework::translations::Text(key, key) : std::string{};
+        }
+
         class Page final : public fusionui::Client
         {
         public:
             std::vector<Row> rows;
-            std::string error, title;
+            std::string error;
+            std::uint32_t generation{};
+
+            void Refresh()
+            {
+                const auto current = fusionframework::translations::detail::FrameworkGeneration();
+                if (!rows.empty() && generation == current) return;
+                generation = current;
+                error = Translate("$CSF_SaveFailed");
+                rows.clear();
+                for (const auto& o : options)
+                    rows.push_back({o, Translate(o.group), Translate(o.label), Translate(o.help), Translate(o.first), Translate(o.second)});
+            }
             std::string_view active;
             bool scrollTop{};
 
             void DrawSettingsNavigation(const fusionui::FrameContext&) override
             {
+                Refresh();
                 std::string_view previous;
                 for (const auto& row : rows) {
                     const std::string_view key = row.spec.group;
@@ -94,6 +113,7 @@ namespace ConditionSystem::FusionSettings
 
             void Draw(const fusionui::FrameContext&) override
             {
+                Refresh();
                 if (const auto jump = fusionui::TakeSettingsJump(*this)) {
                     for (const auto& row : rows) {
                         if (jump->page == std::string("@") + row.spec.group) {
@@ -194,20 +214,28 @@ namespace ConditionSystem::FusionSettings
         if (!page.rows.empty()) return;
         UpdateReputation(*Store().LoadShared());
         page.active = options[0].group;
-        page.title = LOC("$CSF_ModName");
-        if (page.title.empty() || page.title.starts_with('$')) page.title = "Condition System Framework";
-        page.error = LOC("$CSF_SaveFailed");
-        std::vector<fusionui::SettingsEntry> index;
-        for (const auto& o : options) {
-            auto& row = page.rows.emplace_back(Row{o, LOC(o.group), LOC(o.label), LOC(o.help), LOC(o.first), LOC(o.second)});
-            index.push_back({row.label, row.group, row.help, std::string("@") + o.group});
-        }
-        if (!fusionui::Register(page, {.name = "CSFSettings", .settings = true, .settingsLabel = page.title.c_str(),
+        page.Refresh();
+        if (!fusionui::Register(page, {.name = "CSFSettings", .settings = true, .settingsLabel = "$CSF_ModName",
                 .settingsCategory = "Fusion", .settingsVersion = "2.0.0", .settingsReset = [] { page.Apply(true); }})) {
             REX::ERROR("[CSF] Fusion settings registration failed");
             return;
         }
-        fusionui::SetSettingsIndex(page, index);
-        REX::INFO("[CSF] Fusion settings registered: {} rows", index.size());
+        static std::atomic_uint32_t indexed{};
+        const auto rebuild = [] {
+            const auto current = fusionframework::translations::detail::FrameworkGeneration();
+            std::vector<fusionui::SettingsEntry> index;
+            index.push_back({Translate("$CSF_ModName"), {}, {}, {}});
+            for (const auto& o : options)
+                index.push_back({Translate(o.label), Translate(o.group), Translate(o.help), std::string("@") + o.group});
+            fusionui::SetSettingsIndex(page, index);
+            indexed.store(current);
+            REX::INFO("[CSF] Fusion settings indexed: language={} generation={} rows={}",
+                fusionframework::translations::ActiveLanguage(), current, index.size() - 1);
+        };
+        rebuild();
+        // Global search can run while another mod owns the settings window.
+        fusionframework::task::Every(std::chrono::milliseconds{250}, [] {
+            return indexed.load() != fusionframework::translations::detail::FrameworkGeneration();
+        }, rebuild);
     }
 }

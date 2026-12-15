@@ -1,0 +1,18 @@
+{
+  "CSF_IsWeaponJammed": "CSF：武器卡壳",
+  "The player weapon is currently jammed.": "玩家武器当前处于卡壳状态。",
+  "CSF_IsUnjamming": "CSF：正在排除卡壳",
+  "The CSF full unjamming sequence is active.": "CSF 完整排除卡壳流程当前处于活动状态。",
+  "CSF_IsWeaponDrawn": "CSF：武器已拔出",
+  "The player weapon is drawn.": "玩家武器已拔出。",
+  "CSF_WeaponDurability": "CSF：武器耐久度",
+  "The equipped CSF weapon durability passes a comparison.": "已装备 CSF 武器的耐久度满足比较条件。",
+  "CSF_IsEnergyFault": "CSF：能量系统故障",
+  "The player energy weapon has an energy system fault.": "玩家能量武器存在能量系统故障。",
+  "CSF_IsOverheated": "CSF：过热",
+  "The player weapon is currently overheated.": "玩家武器当前处于过热状态。",
+  "CSF_WeaponHeat": "CSF：武器热量",
+  "The player weapon heat passes a comparison.": "玩家武器热量满足比较条件。",
+  "CSF_Condition": "CSF：条件",
+  "Condition System Framework state.": "Condition System Framework 状态。"
+}

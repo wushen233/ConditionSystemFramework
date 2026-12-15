@@ -2,6 +2,7 @@
 #include <RE/T/TESDeathEvent.h>
 #include "ConditionCore.h"
 #include "ConditionWear.h"
+#include "Repair/RepairSystem.h"
 #include "ConditionUI.h"
 #include "ConditionWorkbench.h"
 #include "ProfileManager.h"
@@ -491,6 +492,14 @@ namespace ConditionSystem
             return &singleton;
         }
         virtual RE::BSEventNotifyControl ProcessEvent(const RE::TESContainerChangedEvent& a_event, RE::BSTEventSource<RE::TESContainerChangedEvent>*) override {
+            if (auto* owner = RE::PlayerCharacter::GetSingleton(); owner && a_event.itemCount == 1) {
+                const bool outbound = a_event.oldContainerFormID == owner->GetFormID();
+                if (outbound != (a_event.newContainerFormID == owner->GetFormID())) {
+                    auto* form = RE::TESForm::GetFormByID(a_event.baseObjectFormID);
+                    if (form && form->Is(RE::ENUM_FORM_ID::kWEAP))
+                        QueueInstanceTransfer(a_event.baseObjectFormID, outbound ? a_event.newContainerFormID : a_event.oldContainerFormID, outbound);
+                }
+            }
             if (g_mcmSettings.enableLogging.load(std::memory_order_relaxed)) {
                 const auto* player = RE::PlayerCharacter::GetSingleton();
                 if (player && (a_event.newContainerFormID == player->GetFormID() || a_event.oldContainerFormID == player->GetFormID())) {
@@ -548,6 +557,7 @@ namespace ConditionSystem
                 }
                 };
 
+            if (!a_event.opening && a_event.menuName == "PipboyMenu") ConditionSystem::Repair::CloseJuryPage();
             if (a_event.opening) {
                 if (a_event.menuName == "ContainerMenu" || a_event.menuName == "BarterMenu") {
                     runSyncWakeUp();

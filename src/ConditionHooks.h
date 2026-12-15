@@ -7,6 +7,8 @@ namespace RE { class TESBoundObject; class ExtraDataList; class Actor; class TES
 
 namespace ConditionSystem::Hooks
 {
+    float PreviewConditionFactor(RE::TESBoundObject* object, float condition);
+    float PreviewSkillFactor(RE::TESBoundObject* object, RE::ExtraDataList* extra, bool equipped);
     bool InstallAll();
     void RegisterValueModifier();
     std::int32_t UndamagedValue(RE::TESBoundObject* object, RE::ExtraDataList& extra);

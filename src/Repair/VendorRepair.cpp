@@ -1,5 +1,9 @@
 #include "pch.h"
+#include "../PapyrusEvents.h"
 #include "VendorRepair.h"
+#include "../InspectRepair.h"
+#include <RE/T/TESFurniture.h>
+#include <RE/M/MenuTopicManager.h>
 #include "../ConditionCore.h"
 #include "../ConditionHooks.h"
 #include "../ProfileManager.h"
@@ -74,7 +78,7 @@ namespace ConditionSystem::VendorRepair {
                 try {
                     result.Load(root / "VendorPatches", groups, ParseFormID, [](const auto& file, const char* error) {
                         if (error) REX::WARN("[CSF][VendorPatch] skipped {}: {}", file.filename().string(), error);
-                        else REX::INFO("[CSF][VendorPatch] loaded {}", file.filename().string());
+                        else CS_LOG("[CSF][VendorPatch] loaded {}", file.filename().string());
                     });
                 } catch (const std::exception& e) {
                     REX::WARN("[CSF][VendorPatch] {}", e.what());
@@ -110,7 +114,7 @@ namespace ConditionSystem::VendorRepair {
                 const auto id = base ? base->GetFormID() : 0;
                 const auto rule = ResolveService(config, profession, faction, id, actor.GetFormID(), ParseFormID, Patches().rules);
                 if (!promptOnly)
-                    REX::INFO("[CSF][VendorService] ref={:08X} base={:08X} class={:08X} faction={:08X} enabled={} skill={} pricePercent={} weapons={} armor={} apparel={}",
+                    CS_LOG("[CSF][VendorService] ref={:08X} base={:08X} class={:08X} faction={:08X} enabled={} skill={} pricePercent={} weapons={} armor={} apparel={}",
                         actor.GetFormID(), id, profession, faction, rule.enabled, rule.skill, rule.pricePercent, rule.weapons, rule.armor, rule.apparel);
                 return rule;
             } catch (const std::exception& error) {
@@ -204,7 +208,7 @@ namespace ConditionSystem::VendorRepair {
                 const auto config = nlohmann::json::parse(file, nullptr, true, true);
                 if (!config.at("Enabled").get<bool>()) return;
                 reputation.emplace(config);
-                REX::INFO("[CSF][VendorSocial] mapped factions={}", reputation->factions.size());
+                CS_LOG("[CSF][VendorSocial] mapped factions={}", reputation->factions.size());
                 if (reputation->factions.empty() && reputation->actors.empty() && reputation->references.empty() && reputation->classes.empty()) return;
                 if (!api.add("ConditionSystemFramework.Reputation", 100, ReputationBasis)) {
                     reputation.reset();
@@ -215,7 +219,7 @@ namespace ConditionSystem::VendorRepair {
             }
         }
 
-        bool Available(RE::TESObjectREFR* ref, Service* output)
+        bool Available(RE::TESObjectREFR* ref, Service* output, int* skill = nullptr)
         {
             auto* actor = ref ? ref->As<RE::Actor>() : nullptr;
             auto* player = RE::PlayerCharacter::GetSingleton();
@@ -247,9 +251,10 @@ namespace ConditionSystem::VendorRepair {
                 const float alignment = ReputationIndex(context);
                 if (reputation)
                     rule.reputationPercent = FusionSettings::Reputation().Percent(alignment, reputation->rates.Rate(alignment));
-                if (output) REX::INFO("[CSF][VendorEconomy] vendor={:08X} basis={} alignment={} reputationBasis={}", context.vendor, rule.fees.serviceBasis, alignment, ReputationBasis(&context));
+                if (output) CS_LOG("[CSF][VendorEconomy] vendor={:08X} basis={} alignment={} reputationBasis={}", context.vendor, rule.fees.serviceBasis, alignment, ReputationBasis(&context));
                 if (!rule.fees.serviceBasis) return false;
             }
+            if (skill) *skill = static_cast<int>(rule.skill);
             if (output) {
                 *output = rule;
                 const auto doc = FusionSettings::Snapshot();
@@ -270,34 +275,53 @@ namespace ConditionSystem::VendorRepair {
                         return false;
                     }
                     fees.barterBasis = std::max(1, static_cast<int>(std::lround(buy * 100)));
-                    REX::INFO("[CSF][VendorFees] charisma={} buy100={}", charisma, buy);
+                    CS_LOG("[CSF][VendorFees] charisma={} buy100={}", charisma, buy);
                 }
-                REX::INFO("[CSF][VendorFees] rate={} minimum={} premium={} barterBasis={}",
+                CS_LOG("[CSF][VendorFees] rate={} minimum={} premium={} barterBasis={}",
                     fees.rate, fees.minimum, fees.premium, fees.barterBasis);
             }
             return rule.available();
+        }
+
+        bool InDialogue()
+        {
+            auto* ui = RE::UI::GetSingleton();
+            auto* topics = RE::MenuTopicManager::GetSingleton();
+            return !ui || ui->GetMenuOpen("DialogueMenu") || (topics && topics->menuOpen);
+        }
+
+        bool RepairBench(const RE::TESObjectREFR& ref)
+        {
+            if (!g_mcmSettings.enableWorkbenchMaterialRepair.load() && !g_mcmSettings.enableRepairKits.load()) return false;
+            auto* base = ref.GetObjectReference();
+            const auto* furniture = base ? base->As<RE::TESFurniture>() : nullptr;
+            using Type = RE::WorkbenchData::Type;
+            return furniture && (furniture->wbData.type == Type::kWeapons || furniture->wbData.type == Type::kArmor);
+        }
+
+        bool CanEnterBench(RE::TESObjectREFR& ref)
+        {
+            auto* player = RE::PlayerCharacter::GetSingleton();
+            return player && !player->actorDoingPlayerCommand.get() && !player->IsInCombat() &&
+                   !ref.IsDisabled() && !ref.IsDeleted() && RepairBench(ref);
+        }
+
+        std::string ServiceChord()
+        {
+            const auto [key, mods] = fusionui::keys::CurrentHotkey(provider, binding);
+            if (!key) return {};
+            fusionui::keys::Binding b{};
+            b.key = fusionui::keys::FromKeyCode(key);
+            b.modifiers = mods;
+            return fusionui::keys::ChordName(b);
         }
 
         void CheckPrompt(std::uint32_t id)
         {
             const auto ref = Pick();
             std::string chord;
-            if (ref && ref->GetFormID() == id && Available(ref.get(), nullptr)) {
-                const auto [key, mods] = fusionui::keys::CurrentHotkey(provider, binding);
-                if (key) {
-                    fusionui::keys::Binding b{};
-                    b.key = fusionui::keys::FromKeyCode(key);
-                    b.modifiers = mods;
-                    chord = fusionui::keys::ChordName(b);
-                    if (g_mcmSettings.enableLogging.load()) {
-                        static std::string lastChord;
-                        if (lastChord != chord) {
-                            REX::INFO("[CSF][VendorRepair] hotkey={} macro={} hint={}", key, b.key, chord);
-                            lastChord = chord;
-                        }
-                    }
-                }
-            }
+            if (ref && ref->GetFormID() == id && !InDialogue() && Available(ref.get(), nullptr))
+                chord = ServiceChord();
             std::lock_guard lock(promptMutex);
             prompt = { id, std::chrono::steady_clock::now(), std::move(chord), false };
         }
@@ -478,11 +502,12 @@ namespace ConditionSystem::VendorRepair {
                     const auto identity = weapon ? BuildWeaponInstanceIdentity(weapon, q.selection.stack.get()) : WeaponInstanceIdentity{};
                     const auto result = WriteStackCondition(q.selection, target);
                     if (result.applied) {
+                        ScriptEvents::Changed(&player, q.object, q.selection.stack.get(), q.selection.health, target, "vendor", true);
                         spent += q.cost;
                         if (weapon) ClearWeaponFault(identity);
                         else if (q.equipped) QueuePlayerArmorRatingRefresh(true);
                     }
-                    REX::INFO("[CSF][VendorPay] row={} form={:08X} count={} cost={} applied={}", index, q.object->GetFormID(), q.count, q.cost, result.applied);
+                    CS_LOG("[CSF][VendorPay] row={} form={:08X} count={} cost={} applied={}", index, q.object->GetFormID(), q.count, q.cost, result.applied);
                 }
             }
             const auto refund = std::min({paid, received, due}) - spent;
@@ -528,7 +553,7 @@ namespace ConditionSystem::VendorRepair {
             quotedChest = chest ? chest->GetFormID() : 0;
             displayedRule = rule;
             const float target = RepairTarget(rule.skill);
-            REX::INFO("[CSF][VendorSkill] vendor={:08X} skill={} target={}", ref->GetFormID(), rule.skill, target);
+            CS_LOG("[CSF][VendorSkill] vendor={:08X} skill={} target={}", ref->GetFormID(), rule.skill, target);
             displayed = Quotes(*player, ref->GetFormID(), rule);
             const auto& quotes = displayed;
             const auto* vendor = ref->GetDisplayFullName();
@@ -599,12 +624,14 @@ namespace ConditionSystem::VendorRepair {
                             quote.object->GetFormID(), card.fields.size(), scale, quote.resist[0], quote.resist[3], quote.resist[5]);
                     effects.emplace_back();
                 } else {
-                    const auto factor = g_mcmSettings.weaponConditionAffectsDamage.load() ? GetWeaponDamageMultiplier(quote.condition) : 1.0f;
+                    const auto skill = Hooks::PreviewSkillFactor(quote.object, quote.extra.get(), quote.equipped);
+                    const auto factor = Hooks::PreviewConditionFactor(quote.object, quote.condition) * skill;
+                    const auto repaired = Hooks::PreviewConditionFactor(quote.object, after) * skill;
                     for (std::uint32_t i = 0; i < quote.resist.size(); ++i) {
                         const auto damage = quote.resist[i];
                         if (damage <= 0) continue;
                         card.before[i] = std::to_string(std::lround(damage * factor));
-                        card.after[i] = std::to_string(std::lround(damage * (g_mcmSettings.weaponConditionAffectsDamage.load() ? GetWeaponDamageMultiplier(after) : 1.0f)));
+                        card.after[i] = std::to_string(std::lround(damage * repaired));
                         card.fields.push_back({sizeof(FUSIONHUD_RepairStat), "", card.before[i].c_str(), card.after[i].c_str(), i + 101, 0});
                     }
                     effects.emplace_back();
@@ -626,9 +653,10 @@ namespace ConditionSystem::VendorRepair {
                 serviceLabel.c_str(), vendorLabel.c_str(), amount.c_str(), skill.c_str(), repairAll.c_str(),
                 onlyDamaged.c_str(), showFull.c_str(), allPattern.c_str(),
                 adjustment.c_str(), adjustment.empty() ? 0 : static_cast<int>(rule.reputationPercent) - 100, barterLabel.c_str()};
-            REX::INFO("[CSF][VendorRepair] R72 service={} vendor={:08X} rows={} caps={} revision={} language={} title={} before={} after={}",
+            CS_LOG("[CSF][VendorRepair] R72 service={} vendor={:08X} rows={} caps={} revision={} language={} title={} before={} after={}",
                 service, ref->GetFormID(), rows.size(), caps, active, fusionframework::translations::ActiveLanguage(), serviceLabel, beforeLabel, afterLabel);
             hud->repairShow(provider, &frame);
+            ScriptEvents::Menu("vendor", true);
         }
     }
 
@@ -644,7 +672,7 @@ namespace ConditionSystem::VendorRepair {
                 ui->GetMenuOpen("PauseMenu") || ui->GetMenuOpen("PipboyMenu") ||
                 std::chrono::steady_clock::now() >= switchDeadline) {
                 pendingRepair = {};
-                REX::INFO("[CSF][VendorRepair] switch=repair cancelled=menu-or-timeout");
+                CS_LOG("[CSF][VendorRepair] switch=repair cancelled=menu-or-timeout");
                 return;
             }
             if (IsMenuTransitionActive()) {
@@ -656,12 +684,18 @@ namespace ConditionSystem::VendorRepair {
             auto* currentPlayer = RE::PlayerCharacter::GetSingleton();
             if (!target || !currentPlayer || !target->Is3DLoaded() ||
                 !InServiceRange(switchDistance, currentPlayer->GetPosition().GetDistance(target->GetPosition()))) {
-                REX::INFO("[CSF][VendorRepair] switch=repair cancelled=target");
+                CS_LOG("[CSF][VendorRepair] switch=repair cancelled=target");
                 return;
             }
             OpenFor(target);
-            REX::INFO("[CSF][VendorRepair] switch=repair ref={:08X} opened={}", target->GetFormID(), active != 0);
+            CS_LOG("[CSF][VendorRepair] switch=repair ref={:08X} opened={}", target->GetFormID(), active != 0);
         });
+    }
+
+    int ServiceSkill(RE::Actor* actor)
+    {
+        int skill = -1;
+        return hud && Available(actor, nullptr, &skill) ? skill : -1;
     }
 
     const char* ServiceLabel(void*, const void* vendor)
@@ -682,14 +716,22 @@ namespace ConditionSystem::VendorRepair {
         switchDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
         pendingRepair = ref->GetHandle();
         pollRepair.store(true);
-        REX::INFO("[CSF][VendorRepair] switch=repair queued ref={:08X}", ref->GetFormID());
+        CS_LOG("[CSF][VendorRepair] switch=repair queued ref={:08X}", ref->GetFormID());
     }
 
     void Register(const FUSIONHUD_Api& host)
     {
-        const auto label = LOC("$CSF_VendorRepair");
-        const auto title = LOC("$CSF_ModName");
-        const bool registered = fusionui::keys::RegisterHotkey(provider, title.c_str(), {binding, label, VK_SPACE, 0}, [] { OpenFor(Pick()); });
+        const bool registered = fusionui::keys::RegisterHotkey(provider, "$CSF_ModName", {binding, "$CSF_VendorRepair", VK_SPACE, 0}, [] {
+            if (!hud || active || g_isRepairMenuOpen.load() || IsMenuTransitionActive() || InDialogue()) return;
+            auto ref = Pick();
+            if (!ref) return;
+            if (ref->Is(RE::ENUM_FORM_ID::kACHR)) return OpenFor(ref);
+            if (!CanEnterBench(*ref)) return;
+            Workbench::QueueEntry(ref->GetFormID());
+            const bool activated = ref->ActivateRef(RE::PlayerCharacter::GetSingleton(), nullptr, 1, false, false, false);
+            if (!activated) Workbench::QueueEntry(0);
+            CS_LOG("[CSF-WB] activate ref={:08X} accepted={}", ref->GetFormID(), activated);
+        });
         if (registered) hud = &host;
         REX::INFO("[CSF][VendorRepair] registered={} service=enabled", registered);
     }
@@ -697,7 +739,26 @@ namespace ConditionSystem::VendorRepair {
     void Hint(void*, const void* reference, FUSIONHUD_RolloverHintSink* sink)
     {
         auto* ref = static_cast<const RE::TESObjectREFR*>(reference);
-        if (!hud || !ref || !sink || !sink->add || !ref->Is(RE::ENUM_FORM_ID::kACHR) || g_isRepairMenuOpen.load()) return;
+        if (!hud || !ref || !sink || !sink->add || g_isRepairMenuOpen.load() || InDialogue()) return;
+        const bool bench = RepairBench(*ref);
+        if (bench) {
+            auto* player = RE::PlayerCharacter::GetSingleton();
+            if (!player || player->actorDoingPlayerCommand.get() || player->IsInCombat()) return;
+            const auto chord = ServiceChord();
+            if (chord.empty()) return;
+            const auto label = LOC("$CSF_BenchEntry");
+            const FUSIONHUD_RolloverHint hint{ sizeof(hint), chord.c_str(), label.c_str(), -1.0f };
+            sink->add(sink->host, &hint);
+            if (g_mcmSettings.enableLogging.load()) {
+                static thread_local std::uint32_t lastBench{};
+                if (lastBench != ref->GetFormID()) {
+                    lastBench = ref->GetFormID();
+                    REX::INFO("[CSF-WB] hint ref={:08X} key={} label={}", lastBench, chord, label);
+                }
+            }
+            return;
+        }
+        if (!ref->Is(RE::ENUM_FORM_ID::kACHR)) return;
         auto* tasks = F4SE::GetTaskInterface();
         if (!tasks) return;
         const auto id = ref->GetFormID();
@@ -726,7 +787,7 @@ namespace ConditionSystem::VendorRepair {
             auto* player = RE::PlayerCharacter::GetSingleton();
             Service rule;
             if (!player || !player->inventoryList || !ref || !InRange(*player, *ref) || !Available(ref.get(), &rule)) {
-                REX::INFO("[CSF][VendorRepair] interrupted revision={} vendor unavailable or out of range", revision);
+                CS_LOG("[CSF][VendorRepair] interrupted revision={} vendor unavailable or out of range", revision);
                 Reset();
                 g_isRepairMenuOpen.store(false);
                 hud->repairHide(provider);
@@ -743,7 +804,7 @@ namespace ConditionSystem::VendorRepair {
                     if (!ui || ui->GetMenuOpen("BarterMenu") || ui->GetMenuOpen("ContainerMenu") ||
                         active || g_isRepairMenuOpen.load() || !Available(vendor.get(), nullptr)) return;
                     static REL::Relocation<void (*)(RE::Actor*)> openBarter{ REL::VariantID{ 1391806, 2222699 } };
-                    REX::INFO("[CSF][VendorRepair] switch=barter ref={:08X}", vendor->GetFormID());
+                    CS_LOG("[CSF][VendorRepair] switch=barter ref={:08X}", vendor->GetFormID());
                     openBarter(vendor->As<RE::Actor>());
                 });
                 return true;
@@ -753,7 +814,7 @@ namespace ConditionSystem::VendorRepair {
             return true;
         }
         if ((revision == active && (action == "close" || action == "closed")) || (!revision && action == "closed")) {
-            REX::INFO("[CSF][VendorRepair] closed revision={} action={}", active, action);
+            CS_LOG("[CSF][VendorRepair] closed revision={} action={}", active, action);
             Reset();
             g_isRepairMenuOpen.store(false);
             if (action == "close") hud->repairHide(provider);
@@ -793,13 +854,15 @@ namespace ConditionSystem::VendorRepair {
         const auto held = [](int vk) { return (::GetAsyncKeyState(vk) & 0x8000) != 0; };
         if (mods != (int(held(VK_SHIFT)) | (int(held(VK_CONTROL)) << 1) | (int(held(VK_MENU)) << 2))) return false;
         const auto ref = Pick();
-        return ref && Available(ref.get(), nullptr);
+        return ref && !InDialogue() && (CanEnterBench(*ref) || Available(ref.get(), nullptr));
     }
 
     void Reset()
     {
+        Workbench::QueueEntry(0);
         pollRepair.store(false);
         pendingRepair = {};
+        ScriptEvents::Menu("vendor", false);
         active = 0;
         displayed.clear();
         merchant = {};

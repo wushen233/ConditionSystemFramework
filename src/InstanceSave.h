@@ -49,6 +49,13 @@ namespace ConditionSystem::InstanceSave
         WeaponInstanceIdentity owner;
     };
 
+    inline bool SameTransferItem(Key a, Key b)
+    {
+        a.equipped = b.equipped = 0;
+        return a.form && a.modCount <= a.mods.size() && a.condition >= 0 && a.condition <= 2 &&
+               (a.uid || (a.condition != 1.0f && a.modCount)) && a == b;
+    }
+
     inline const Candidate* Unique(const std::vector<Candidate>& inventory, const Key& key)
     {
         const Candidate* result{};

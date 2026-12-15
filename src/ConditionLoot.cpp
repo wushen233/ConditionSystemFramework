@@ -151,10 +151,9 @@ namespace ConditionSystem
     // 容器/生物库存耐久随机化
     // =========================================================================
 
-    void RandomizeInventoryDurability(RE::TESObjectREFR* a_refr)
+    static void InitializeMissingConditions(RE::TESObjectREFR* a_refr, bool isLoot)
     {
         if (!a_refr || !a_refr->inventoryList) return;
-        const bool isLoot = IsLootContainer(*a_refr);
         const bool npc = a_refr->Is(RE::ENUM_FORM_ID::kACHR) && a_refr != RE::PlayerCharacter::GetSingleton();
         const bool corpse = npc && a_refr->IsDead(false);
         const bool deferWeapons = npc && IsFrameworkNpcWeaponInitializationRegistered() && !corpse;
@@ -164,12 +163,15 @@ namespace ConditionSystem
         };
         std::vector<Missing> missing;
         // Framework writes may merge stacks. Finish enumerating before the first write.
-        for (auto& item : a_refr->inventoryList->data) {
-            if (!item.object || (deferWeapons && item.object->Is(RE::ENUM_FORM_ID::kWEAP))) continue;
-            if (!GetItemFlagsRaw(item.object).enableDurabilitySystem) continue;
-            for (auto stack = item.stackData; stack; stack = stack->nextStack) {
-                if (!stack->count || (stack->extra && stack->extra->GetByType<RE::ExtraHealth>())) continue;
-                missing.push_back({ item.object, stack });
+        {
+            RE::BSAutoReadLock lock{a_refr->inventoryList->rwLock};
+            for (auto& item : a_refr->inventoryList->data) {
+                if (!item.object || (deferWeapons && item.object->Is(RE::ENUM_FORM_ID::kWEAP))) continue;
+                if (!GetItemFlagsRaw(item.object).enableDurabilitySystem) continue;
+                for (auto stack = item.stackData; stack; stack = stack->nextStack) {
+                    if (!stack->count || (stack->extra && stack->extra->GetByType<RE::ExtraHealth>())) continue;
+                    missing.push_back({ item.object, stack });
+                }
             }
         }
         for (const auto& entry : missing) {
@@ -185,6 +187,11 @@ namespace ConditionSystem
             }
             WakeUpAndRandomizeSingleStack(entry.object, stack, isLoot, a_refr);
         }
+    }
+
+    void RandomizeInventoryDurability(RE::TESObjectREFR* a_refr)
+    {
+        if (a_refr) InitializeMissingConditions(a_refr, IsLootContainer(*a_refr));
     }
 
     void RandomizeWorldObject(RE::TESObjectREFR* a_refr, RE::TESBoundObject* a_resolvedBase)
@@ -238,19 +245,7 @@ namespace ConditionSystem
 
     void GrandfatherPlayerInventory()
     {
-        auto player = RE::PlayerCharacter::GetSingleton();
-        if (!player || !player->inventoryList) return;
-
-        for (auto& item : player->inventoryList->data) {
-            if (item.object && GetItemFlagsRaw(item.object).enableDurabilitySystem) {
-                for (auto stack = item.stackData.get(); stack; stack = stack->nextStack.get()) {
-                    auto healthExtra = stack->extra ? stack->extra->GetByType<RE::ExtraHealth>() : nullptr;
-                    if (!stack->extra || !healthExtra) {
-                        WakeUpAndRandomizeSingleStack(item.object, stack, false, player);
-                    }
-                }
-            }
-        }
+        InitializeMissingConditions(RE::PlayerCharacter::GetSingleton(), false);
     }
 
     void RandomizeNewPlayerItems()

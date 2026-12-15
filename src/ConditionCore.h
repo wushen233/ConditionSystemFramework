@@ -241,6 +241,7 @@ namespace ConditionSystem
 
     // 初始化、刷新与同步功能
     void InitializeEquippedWeapon(RE::Actor* a_actor);
+    void QueueInstanceTransfer(std::uint32_t form, std::uint32_t container, bool outbound);
     void GrandfatherPlayerInventory();
     void RandomizeNewPlayerItems();
     void WakeUpAndRandomizeSingleStack(RE::TESBoundObject* a_object, RE::BGSInventoryItem::Stack* a_stack,

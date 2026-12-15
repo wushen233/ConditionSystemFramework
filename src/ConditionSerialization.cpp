@@ -1,4 +1,5 @@
 ﻿#include "pch.h"
+#include "PapyrusEvents.h"
 #include "Repair/VendorRepair.h"
 #include "ConditionCore.h"
 #include "ConditionUI.h"
@@ -24,36 +25,52 @@ namespace ConditionSystem
         constexpr std::uint32_t kInstanceRecord = 'WSTA';
         std::vector<Record> pendingStates;
 
-        std::vector<Candidate> InventoryStates(RE::PlayerCharacter& player)
+        Key StackKey(std::uint32_t form, RE::ExtraDataList* extra, bool equipped)
+        {
+            Key key{};
+            key.form = form;
+            key.equipped = equipped;
+            if (auto* unique = extra->GetByType<RE::ExtraUniqueID>()) {
+                key.uidBase = unique->baseID;
+                key.uid = unique->uniqueID;
+            }
+            const auto* health = extra->GetByType<RE::ExtraHealth>();
+            key.condition = health ? health->health : 1.0f;
+            if (auto* mods = extra->GetByType<RE::BGSObjectInstanceExtra>();
+                mods && mods->values && mods->itemIndex != static_cast<std::uint16_t>(-1)) {
+                for (const auto& mod : mods->GetIndexData()) {
+                    if (mod.disabled || !mod.objectID) continue;
+                    if (key.modCount == key.mods.size()) { ++key.modCount; break; }
+                    key.mods[key.modCount++] = mod.objectID;
+                }
+                if (key.modCount > key.mods.size()) return {};
+                std::sort(key.mods.begin(), key.mods.begin() + key.modCount);
+            }
+            return key;
+        }
+
+        struct Departure {
+            WeaponInstanceIdentity owner;
+            Key key;
+            std::uint32_t container;
+            std::uint64_t expires;
+        };
+        std::vector<Departure> departures;
+        std::atomic_uint64_t transferGeneration{};
+
+        std::vector<Candidate> InventoryStates(RE::PlayerCharacter& player, std::uint32_t filter = 0)
         {
             std::vector<Candidate> result;
             if (!player.inventoryList) return result;
             RE::BSAutoReadLock lock{player.inventoryList->rwLock};
             for (auto& item : player.inventoryList->data) {
                 auto* weapon = item.object ? item.object->As<RE::TESObjectWEAP>() : nullptr;
-                if (!weapon) continue;
+                if (!weapon || (filter && weapon->GetFormID() != filter)) continue;
                 for (auto* stack = item.stackData.get(); stack; stack = stack->nextStack.get()) {
                     auto* extra = stack->extra.get();
                     if (!extra || stack->count != 1) continue;
-                    Key key{};
-                    key.form = weapon->GetFormID();
-                    key.equipped = stack->IsEquipped();
-                    if (auto* unique = extra->GetByType<RE::ExtraUniqueID>()) {
-                        key.uidBase = unique->baseID;
-                        key.uid = unique->uniqueID;
-                    }
-                    const auto* health = extra->GetByType<RE::ExtraHealth>();
-                    key.condition = health ? health->health : 1.0f;
-                    if (auto* mods = extra->GetByType<RE::BGSObjectInstanceExtra>();
-                        mods && mods->values && mods->itemIndex != static_cast<std::uint16_t>(-1)) {
-                        for (const auto& mod : mods->GetIndexData()) {
-                            if (mod.disabled || !mod.objectID) continue;
-                            if (key.modCount == key.mods.size()) { ++key.modCount; break; }
-                            key.mods[key.modCount++] = mod.objectID;
-                        }
-                        if (key.modCount > key.mods.size()) continue;
-                        std::sort(key.mods.begin(), key.mods.begin() + key.modCount);
-                    }
+                    const auto key = StackKey(weapon->GetFormID(), extra, stack->IsEquipped());
+                    if (!key.form) continue;
                     result.push_back({key, BuildWeaponInstanceIdentity(weapon, stack)});
                 }
             }
@@ -79,11 +96,14 @@ namespace ConditionSystem
                     const auto it = std::find_if(inventory.begin(), inventory.end(),
                         [&](const auto& item) { return item.owner == state.currentWeapon; });
                     if (it == inventory.end()) {
-                        REX::INFO("[CSF][StateSave] R57 skip=unbound form={:08X}", state.currentWeapon.weaponFormID);
+                        CS_LOG("[CSF][StateSave] R57 skip=unbound form={:08X}", state.currentWeapon.weaponFormID);
                         continue;
                     }
                     Record row{it->key, static_cast<std::uint32_t>(state.faultType), state.weaponHeat, state.energyFaultRemaining};
-                    if (!row.Valid() || !Unique(inventory, row.key)) {
+                    if (!row.Valid() || !Unique(inventory, row.key) ||
+                        std::count_if(inventory.begin(), inventory.end(), [&](const auto& item) {
+                            return item.owner == state.currentWeapon;
+                        }) != 1) {
                         TraceState("skip_ambiguous_or_invalid", row);
                         continue;
                     }
@@ -96,7 +116,7 @@ namespace ConditionSystem
                 return;
             }
             for (const auto& row : rows) TraceState("saved", row);
-            REX::INFO("[CSF][StateSave] R57 save tracked={} written={} skipped={}", states.size(), rows.size(), states.size() - rows.size());
+            CS_LOG("[CSF][StateSave] R57 save tracked={} written={} skipped={}", states.size(), rows.size(), states.size() - rows.size());
         }
 
         bool ResolveKey(const F4SE::SerializationInterface& io, Key& key)
@@ -132,7 +152,7 @@ namespace ConditionSystem
                 }
                 pendingStates.push_back(row);
             }
-            REX::INFO("[CSF][StateSave] R57 load records={} pending={}", rows.size(), pendingStates.size());
+            CS_LOG("[CSF][StateSave] R57 load records={} pending={}", rows.size(), pendingStates.size());
         }
 
         void RestoreStates(RE::PlayerCharacter& player)
@@ -146,7 +166,9 @@ namespace ConditionSystem
             std::vector<WeaponFaultSnapshot> states;
             for (const auto& row : rows) {
                 const auto* match = Unique(inventory, row.key);
-                if (!match || std::count_if(rows.begin(), rows.end(), [&](const auto& other) { return row.key == other.key; }) != 1) {
+                if (!match || std::count_if(inventory.begin(), inventory.end(), [&](const auto& item) {
+                        return item.owner == match->owner;
+                    }) != 1 || std::count_if(rows.begin(), rows.end(), [&](const auto& other) { return row.key == other.key; }) != 1) {
                     TraceState("skip_missing_or_ambiguous", row);
                     continue;
                 }
@@ -154,7 +176,7 @@ namespace ConditionSystem
                 TraceState(match->owner == active ? "restore_active" : "restore_inactive", row);
             }
             g_weaponFaultController.RestoreStates(active, states);
-            REX::INFO("[CSF][StateSave] R57 restore matched={} skipped={} active={:08X}", states.size(), rows.size() - states.size(), active.weaponFormID);
+            CS_LOG("[CSF][StateSave] R57 restore matched={} skipped={} active={:08X}", states.size(), rows.size() - states.size(), active.weaponFormID);
         }
 
         LegacyCondition::InventoryCounts CountMatchingStacks(RE::TESObjectREFR& owner,
@@ -190,6 +212,56 @@ namespace ConditionSystem
     // 回档回调
     // =========================================================================
 
+    void QueueInstanceTransfer(std::uint32_t form, std::uint32_t container, bool outbound)
+    {
+        auto* tasks = F4SE::GetTaskInterface();
+        if (!tasks) return;
+        tasks->AddTask([form, container, outbound, epoch = transferGeneration.load()] {
+            auto* player = RE::PlayerCharacter::GetSingleton();
+            if (!player || epoch != transferGeneration.load()) return;
+            const auto states = g_weaponFaultController.PersistentStates();
+            const auto tracked = [&](const auto& owner) {
+                return std::ranges::any_of(states, [&](const auto& state) { return state.currentWeapon == owner; });
+            };
+            if (std::ranges::none_of(states, [&](const auto& state) { return state.currentWeapon.weaponFormID == form; })) return;
+            const auto inventory = InventoryStates(*player, form);
+            std::unique_lock lock(g_cacheMutex);
+            if (epoch != transferGeneration.load()) return;
+            std::erase_if(departures, [&](const auto& d) {
+                return GetTickCount64() >= d.expires || !tracked(d.owner) || std::ranges::any_of(inventory, [&](const auto& c) { return c.owner == d.owner; });
+            });
+            if (outbound) {
+                for (const auto& state : states) {
+                    const auto& owner = state.currentWeapon;
+                    if (owner.weaponFormID != form || !owner.extra ||
+                        std::ranges::any_of(departures, [&](const auto& d) { return d.owner == owner; })) continue;
+                    const auto key = StackKey(form, owner.extra.get(), false);
+                    if (!SameTransferItem(key, key) || std::ranges::any_of(inventory, [&](const auto& c) {
+                            return c.owner == owner || SameTransferItem(key, c.key);
+                        })) continue;
+                    departures.push_back({owner, key, container, GetTickCount64() + 120000});
+                    if (g_mcmSettings.enableLogging.load()) REX::INFO("[CSF][R89a] departed form={:08X} container={:08X} condition={:.7f}", form, container, key.condition);
+                }
+                return;
+            }
+            for (const auto& candidate : inventory) {
+                const auto matches = [&](const auto& d) { return SameTransferItem(d.key, candidate.key); };
+                const auto found = std::find_if(departures.begin(), departures.end(), matches);
+                if (found == departures.end()) continue;
+                const bool unique = std::count_if(departures.begin(), departures.end(), matches) == 1 &&
+                    std::count_if(inventory.begin(), inventory.end(), [&](const auto& other) {
+                        return SameTransferItem(candidate.key, other.key);
+                    }) == 1;
+                const bool rebound = unique && found->container == container && !tracked(candidate.owner) &&
+                    g_weaponFaultController.RebindTransferred(found->owner, candidate.owner);
+                if (g_mcmSettings.enableLogging.load())
+                    REX::INFO("[CSF][R89a] return form={:08X} container={:08X} condition={:.7f} unique={} rebound={}",
+                        form, container, candidate.key.condition, unique, rebound);
+                std::erase_if(departures, matches);
+            }
+        });
+    }
+
     void OnRevert(const F4SE::SerializationInterface*)
     {
         VendorRepair::Reset();
@@ -197,6 +269,8 @@ namespace ConditionSystem
         storage = {};
         CancelFullUnjam();
         std::unique_lock<std::shared_mutex> lock(g_cacheMutex);
+        ++transferGeneration;
+        departures.clear();
         pendingStates.clear();
         g_baseDamageCache.clear();
 
@@ -212,13 +286,14 @@ namespace ConditionSystem
         g_pipboyTransitionTimer.store(0);
         g_hoveredHandleID.store(0);
         Repair::ResetRuntimeState();
+        ScriptEvents::Reset();
 
         g_customUIDCounter.store(0x8000);
 
         // 清空配方缓存，读档后自动重新构建
         Workbench::ResetRecipeCache();
 
-        REX::INFO("Serialization: 回档清空缓存。");
+        CS_LOG("Serialization: 回档清空缓存。");
     }
 
     // =========================================================================
@@ -232,7 +307,7 @@ namespace ConditionSystem
             REX::WARN("[CSF][Migration] CNDF write failed; omitting BDMG to prevent false legacy detection");
             return;
         }
-        REX::INFO("[CSF][Migration] save CNDF=true version=1 resetThisLoad={}", storage.resetThisLoad);
+        CS_LOG("[CSF][Migration] save CNDF=true version=1 resetThisLoad={}", storage.resetThisLoad);
         SaveStates(*a_intfc);
         std::shared_lock<std::shared_mutex> lock(g_cacheMutex);
 
@@ -262,6 +337,8 @@ namespace ConditionSystem
         g_customUIDCounter.store(0x8000);
         storage = {};
 
+        ++transferGeneration;
+        departures.clear();
         pendingStates.clear();
         bool sawStates = false;
         while (a_intfc->GetNextRecordInfo(type, version, length)) {
@@ -271,7 +348,7 @@ namespace ConditionSystem
                 sawStates = true;
             } else if (type == 'CNDF') {
                 storage.normalized = true;
-                REX::INFO("[CSF][Migration] load CNDF=true version={} length={}", version, length);
+                CS_LOG("[CSF][Migration] load CNDF=true version={} length={}", version, length);
             } else if (type == 'BDMG') {
                 if (length < sizeof(std::size_t)) {
                     storage.invalid = true;
@@ -321,7 +398,7 @@ namespace ConditionSystem
                 REX::INFO("Serialization: ignored legacy DMGF record; JSON remains authoritative.");
             }
         }
-        if (!sawStates) REX::INFO("[CSF][StateSave] R57 load records=0 pending=0");
+        if (!sawStates) CS_LOG("[CSF][StateSave] R57 load records=0 pending=0");
         ResetWeaponFaultState();
         g_isWeaponDrawn.store(false);
         g_isRepairMenuOpen.store(false);
@@ -334,6 +411,7 @@ namespace ConditionSystem
         g_pipboyTransitionTimer.store(0);
         g_hoveredHandleID.store(0);
         Repair::ResetRuntimeState();
+        ScriptEvents::Reset();
     }
 
     void ResetLegacyConditionStorage()
@@ -413,12 +491,12 @@ namespace ConditionSystem
                         const auto after = CountMatchingStacks(*owner, *current, target);
                         const bool verified = LegacyCondition::VerifiedMerge(before, after, current->count);
                         if (verified) ++merged;
-                        REX::INFO("[CSF][Migration] merge owner={:08X} form={:08X} verified={} stacks={}->{} total={}->{} original={}->{} targetCount={}->{}",
+                        CS_LOG("[CSF][Migration] merge owner={:08X} form={:08X} verified={} stacks={}->{} total={}->{} original={}->{} targetCount={}->{}",
                             owner->GetFormID(), current->object->GetFormID(), verified, before.stacks, after.stacks,
                             before.total, after.total, before.original, after.original, before.target, after.target);
                     }
                 }
-                REX::INFO("[CSF][Migration] owner={:08X} form={:08X} full={} count={} before={} target={} applied={} observed={}",
+                CS_LOG("[CSF][Migration] owner={:08X} form={:08X} full={} count={} before={} target={} applied={} observed={}",
                     owner->GetFormID(), current->object->GetFormID(), full, current->count, current->health, target,
                     written.applied, written.selected ? written.selected->health : -1.0f);
             }

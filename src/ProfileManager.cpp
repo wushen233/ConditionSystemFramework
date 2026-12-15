@@ -1340,7 +1340,7 @@ bool TryGetSkillRequirementValue(const SkillRequirement& a_requirement, RE::Play
                 float skillValue = 0.0f;
                 if (TryGetRequiredSkillValue(rule.requiredSkill, player, skillValue)) {
                     if (!std::isfinite(skillValue)) {
-                        REX::WARN("[DEBUG-LIMIT-b673] Non-finite skill value in OverRepair rule '{}'; using normal repair limit.", rule.ruleName);
+                        REX::WARN("[CSF][RepairLimit] Non-finite skill value in OverRepair rule '{}'; using normal repair limit.", rule.ruleName);
                         return 1.0f;
                     }
                     float result = 1.0f;
@@ -1351,7 +1351,7 @@ bool TryGetSkillRequirementValue(const SkillRequirement& a_requirement, RE::Play
                         }
                     }
                     if (!std::isfinite(result) || result < 0.0f) {
-                        REX::WARN("[DEBUG-LIMIT-b673] Non-finite OverRepair limit in rule '{}'; using normal repair limit.", rule.ruleName);
+                        REX::WARN("[CSF][RepairLimit] Non-finite OverRepair limit in rule '{}'; using normal repair limit.", rule.ruleName);
                         return 1.0f;
                     }
                     return Math::RepairLimit(result, true);
@@ -1368,7 +1368,7 @@ bool TryGetSkillRequirementValue(const SkillRequirement& a_requirement, RE::Play
     float GetJuryRepairLimit(RE::TESBoundObject* targetObj, RE::ExtraDataList* a_targetExtra) {
         float methodCap = g_mcmSettings.juryRepairCap.load();
         if (!std::isfinite(methodCap) || methodCap < 0.0f) {
-            REX::WARN("[DEBUG-LIMIT-b673] Invalid Jury repair cap {}; using 1.0.", methodCap);
+            REX::WARN("[CSF][RepairLimit] Invalid Jury repair cap {}; using 1.0.", methodCap);
             methodCap = 1.0f;
         }
         const float skillLimit = GetPlayerOverRepairLimit(targetObj, a_targetExtra);
@@ -1379,13 +1379,13 @@ bool TryGetSkillRequirementValue(const SkillRequirement& a_requirement, RE::Play
     float GetWorkbenchRepairLimit(RE::TESBoundObject* targetObj, RE::ExtraDataList* a_targetExtra) {
         float methodCap = g_mcmSettings.workbenchRepairCap.load();
         if (!std::isfinite(methodCap) || methodCap < 0.0f) {
-            REX::WARN("[DEBUG-LIMIT-b673] Invalid workbench repair cap {}; using 2.0.", methodCap);
+            REX::WARN("[CSF][RepairLimit] Invalid workbench repair cap {}; using 2.0.", methodCap);
             methodCap = 2.0f;
         }
         const float skillLimit = GetPlayerOverRepairLimit(targetObj, a_targetExtra);
         const float result = (std::min)(methodCap, skillLimit);
         if (!std::isfinite(result) || result < 0.0f) {
-            REX::WARN("[DEBUG-LIMIT-b673] Invalid workbench repair limit (cap={}, skill={}); using 1.0.", methodCap, skillLimit);
+            REX::WARN("[CSF][RepairLimit] Invalid workbench repair limit (cap={}, skill={}); using 1.0.", methodCap, skillLimit);
             return 1.0f;
         }
         return result;
@@ -1394,7 +1394,7 @@ bool TryGetSkillRequirementValue(const SkillRequirement& a_requirement, RE::Play
     float GetRepairKitLimit(float a_kitMaxConditionLimit) {
         float kitCap = a_kitMaxConditionLimit;
         if (!std::isfinite(kitCap) || kitCap < 0.0f) {
-            REX::WARN("[DEBUG-LIMIT-b673] Invalid repair-kit limit {}; using 1.0.", kitCap);
+            REX::WARN("[CSF][RepairLimit] Invalid repair-kit limit {}; using 1.0.", kitCap);
             return 1.0f;
         }
         return Math::RepairLimit(kitCap, g_mcmSettings.enableOverCondition.load());
@@ -1441,11 +1441,9 @@ bool TryGetSkillRequirementValue(const SkillRequirement& a_requirement, RE::Play
         return bestResult;
     }
 
-    std::string GetJuryRiggingSkillString(RE::TESBoundObject* a_target, RE::ExtraDataList* a_targetExtra) {
-        if (!a_target) return "";
+    std::optional<float> GetJuryRiggingSkill(RE::TESBoundObject* a_target, RE::ExtraDataList* a_targetExtra) {
+        if (!a_target) return {};
         auto player = RE::PlayerCharacter::GetSingleton();
-        bool foundUnavailableRequirement = false;
-
         std::shared_lock<std::shared_mutex> lock(g_profileMutex);
         const auto categories = Classification::Evaluate(a_target, a_targetExtra);
         const JuryRiggingRule* bestRule = nullptr;
@@ -1455,18 +1453,10 @@ bool TryGetSkillRequirementValue(const SkillRequirement& a_requirement, RE::Play
             if (!bestRule || rule.priority > bestRule->priority ||
                 (rule.priority == bestRule->priority && rule.ruleName < bestRule->ruleName)) bestRule = &rule;
         }
-        if (bestRule) {
-            float skillValue = 0.0f;
-            if (TryGetRequiredSkillValue(bestRule->requiredSkill, player, skillValue)) {
-                const std::string srPrefix = LOC("$CSF_RepairSkillPrefix");
-                const float minThreshold = bestRule->skillThresholds.empty() ? 0.0f : bestRule->skillThresholds[0].threshold;
-                return srPrefix + std::to_string(static_cast<int>(minThreshold)) + " / " + std::to_string(static_cast<int>(skillValue));
-            }
-            foundUnavailableRequirement = true;
-        }
-        if (!bestRule) return LOC("$CSF_NoSkillLimit");
-        if (foundUnavailableRequirement) return LOC("$CSF_SkillRequirementUnavailable");
-        return LOC("$CSF_CrossCategoryNotSupported");
+        float skillValue = 0.0f;
+        if (!bestRule || !TryGetRequiredSkillValue(bestRule->requiredSkill, player, skillValue) ||
+            !std::isfinite(skillValue)) return {};
+        return skillValue;
     }
 
     static ItemFlags GetItemFlagsImpl(RE::TESForm* a_form, bool a_applyGlobalConditionSwitch) {

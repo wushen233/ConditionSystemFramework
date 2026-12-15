@@ -1,0 +1,36 @@
+<?xml version='1.0' encoding='utf-8'?>
+<config>
+  <moduleName>Condition System Framework 2.0.0 R101</moduleName>
+  <requiredInstallFiles>
+    <folder source="Core" destination="" />
+  </requiredInstallFiles>
+  <installSteps order="Explicit">
+    <installStep name="兼容补丁 / Patches">
+      <optionalFileGroups order="Explicit">
+        <group name="按需选择 / Optional" type="SelectAny">
+          <plugins order="Explicit">
+            <plugin name="Creation Club - Grenade">
+              <description>需要启用 / Requires active ccSBJFO4003-Grenade.esl</description>
+              <files>
+                <folder source="CCSBJFO4003" destination="" />
+              </files>
+              <typeDescriptor>
+                <dependencyType>
+                  <defaultType name="NotUsable" />
+                  <patterns>
+                    <pattern>
+                      <dependencies operator="And">
+                        <fileDependency file="ccSBJFO4003-Grenade.esl" state="Active" />
+                      </dependencies>
+                      <type name="Optional" />
+                    </pattern>
+                  </patterns>
+                </dependencyType>
+              </typeDescriptor>
+            </plugin>
+          </plugins>
+        </group>
+      </optionalFileGroups>
+    </installStep>
+  </installSteps>
+</config>

@@ -1,0 +1,20 @@
+{
+  "profiles": [
+    {
+      "name": "Field kit",
+      "formIDs": { "MyKits.esp": ["800"] },
+      "canRepairWeapon": true,
+      "canRepairArmor": true,
+      "baseRepairPercent": 0.25,
+      "maxConditionLimit": 1.25
+    },
+    {
+      "name": "Armor kit",
+      "formIDs": { "MyKits.esp": ["801"] },
+      "canRepairWeapon": false,
+      "canRepairArmor": true,
+      "baseRepairPoints": 50,
+      "maxConditionLimit": 1.0
+    }
+  ]
+}

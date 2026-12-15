@@ -19,7 +19,7 @@ namespace ConditionSystem::Workbench
     extern std::atomic<void*> g_hoveredStack; 
     extern std::atomic_bool g_isRobotWorkbench;
 
-    void RequestFusionWorkbench(std::uintptr_t expectedObject, std::uintptr_t expectedExtra);
+    void RequestFusionWorkbench(std::uintptr_t expectedObject, std::uintptr_t expectedExtra, bool tools = false, bool tag = false, bool untag = false);
     void CloseFusionWorkbench();
     bool FusionWorkbenchAction(std::uint64_t revision, std::string_view action, std::uint32_t row);
     void SetExamineMenuOpen(bool a_open);
@@ -44,7 +44,7 @@ namespace ConditionSystem::Workbench
     void ExecuteWorkbenchRepairFromUI(); 
     void ExecuteWorkbenchRepairKitFromUI(std::uint16_t a_kitID);
 	// 新增：向全工程声明我们刚刚写好的标记翻转函数
-    void ToggleRepairComponentsTag();
+    void ToggleRepairComponentsTag(const std::vector<RE::TESBoundObject*>& missing, bool untag);
     void ShowRepairConfirmBox();
     void ShowRepairKitConfirmBox(std::uint16_t a_kitID);
     void ShowRepairKitListBox(std::uint16_t a_page = 0, std::uint32_t a_formID = 0, bool a_isEquipped = false, std::uint32_t a_exactStackIndex = 0);

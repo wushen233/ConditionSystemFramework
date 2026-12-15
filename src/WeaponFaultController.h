@@ -109,6 +109,7 @@ namespace ConditionSystem
 
         static constexpr std::size_t kSaveLimit = 65;
         [[nodiscard]] std::vector<WeaponFaultSnapshot> PersistentStates() const;
+        bool RebindTransferred(const WeaponInstanceIdentity& from, const WeaponInstanceIdentity& to);
         void RestoreStates(const WeaponInstanceIdentity& active, const std::vector<WeaponFaultSnapshot>& states);
         void Reset();
         void SetActiveWeapon(WeaponInstanceIdentity a_weapon);

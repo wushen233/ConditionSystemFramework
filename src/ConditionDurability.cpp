@@ -1,4 +1,5 @@
 ﻿#include "pch.h"
+#include "PapyrusEvents.h"
 #include "ConditionCore.h"
 #include "ConditionUI.h"
 #include "ProfileManager.h"
@@ -734,6 +735,7 @@ namespace ConditionSystem
                         actor->GetFormID(), weapon->GetFormID(), fired, before, after,
                         written.selected ? written.selected->health : -1.0f, written.applied);
                 if (!written.applied || !written.selected) return;
+                ScriptEvents::Changed(actor, weapon, current->stack.get(), before, written.selected->health, "wear", false);
                 if (written.selected->health <= 0.0f) {
                     if (!actor->IsDead(false)) UnequipBroken(written);
                     return;
@@ -905,6 +907,7 @@ namespace ConditionSystem
             const auto plan = g_mcmSettings.enableWeaponCondition.load() ? BuildWeaponWearPlan(selected) : std::nullopt;
             if (plan) {
                 ApplyWeaponWearSideEffects(*plan);
+                ScriptEvents::Observe(plan->selected, plan->initialHealth, plan->finalHealth);
                 if (g_mcmSettings.enableLogging.load()) {
                     static std::atomic<std::uint64_t> sequence{};
                     const auto id = ++sequence;
@@ -973,6 +976,7 @@ namespace ConditionSystem
         if (g_mcmSettings.enableLogging.load()) REX::INFO("[CSF][WeaponWear] weapon={:08X} fallbackApplied={} before={:.7f} expected={:.7f} cost={:.6f}",
             plan->weapon->GetFormID(), written.applied, plan->initialHealth, plan->finalHealth, plan->cost);
         if (!written.applied) return;
+        ScriptEvents::Changed(RE::PlayerCharacter::GetSingleton(), plan->weapon, plan->selected.stack.get(), plan->initialHealth, plan->finalHealth, "wear", false);
         ApplyWeaponWearSideEffects(*plan);
         if (plan->remainingPoints <= 0.0f) {
             UnequipBroken(written);
@@ -1283,6 +1287,7 @@ namespace ConditionSystem
                     effectiveMaximum, current->health, conditionToWrite, observed);
             }
             if (!written.applied) continue;
+            ScriptEvents::Changed(a_actor, current->object, current->stack.get(), current->health, conditionToWrite, "wear", false);
 
             if (a_actor == RE::PlayerCharacter::GetSingleton() && ConditionSystem::g_mcmSettings.enableArmorCondition.load() &&
                 ConditionSystem::g_mcmSettings.armorConditionAffectsResistance.load()) {

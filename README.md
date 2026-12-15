@@ -1,125 +1,21 @@
-# ConditionSystemFramework
+# Condition System Framework 2.0.0 · R101
 
-Native F4SE/CommonLibF4 durability, weapon-condition, armor-condition, and
-repair framework for Fallout 4.
+[功能介绍](Overview.md) · [更新日志](Changes.md) · [兼容性和安装](Compatibility.md) · [反馈模板](Feedback.md) · [English](English.md)
 
-Mod page and downloads: [ConditionSystemFramework on Nexus Mods](https://www.nexusmods.com/fallout4/mods/105673)
+## Source layout
 
-## Source scope
+The native plugin lives in src. The CSF panel source is in as3/PipboyJury. Fusion HUD integration is under review. This package excludes the movie and patch tools. Papyrus API 3 is declared in papyrus/Source/User/ConditionFramework.psc. See [API reference](docs/Papyrus-API.md) and [中文 SDK 指南](docs/SDK-CN.md). Examples include a standalone listener and an integration script. Runtime configuration and translation sources follow the paths in the Core and CCSBJFO4003 directories.
 
-This repository contains the independently maintained C++ backend, public API
-headers, configuration examples, developer documentation, ActionScript UI
-integration source, the jury-rigging menu Animate project, and the Prisma UI
-condition widget.
+The snapshot contains the working sources used after the R96 checkpoint, including the protection, API 3 and logging changes. It omits compiled game files, private project history, author workspaces and test saves.
 
-It does not include:
+## Native build
 
-- ESP/ESL/ESM plugin records
-- compiled Papyrus scripts
-- compiled DLL, PEX, or SWF files
-- MCM package files
-- fonts, icons, or other FallUI assets
+Use Windows x64, Visual Studio 2022 C++ and xmake 3 or later with the included package lock. The local R101 build used MSVC 14.44.35207 and Windows SDK 10.0.26100.0. The exported xmake entry replaces private workspace discovery with explicit dependency paths. Use absolute paths. Build in a clean shell with XSE_FO4_GAME_PATH and XSE_FO4_MODS_PATH unset.
 
-Install the complete mod package from Nexus Mods for normal gameplay. The
-public source license applies only to files contained in this repository.
+1. Obtain the dependency sources listed in THIRD_PARTY_NOTICES.md. Set COMMONLIBF4_DIR to its commonlibf4 folder, FUSIONFRAMEWORK_DIR to its FusionFramework folder and FUSIONHUD_DIR to its FusionHUD folder. Initialize both CommonLibF4 submodules.
+2. Supply the matching x64 FusionFramework.lib import library. Set FUSIONFRAMEWORK_LIBDIR to its containing folder. For this candidate, the Framework consumer code matches upstream 2b60d5f6f18f7918dec79501c38aa3242e1ba296. HUD headers include the ABI update from [HUD pull request 15](https://github.com/Bryant-21/fusion-hud-fo4/pull/15). Check the author's release before selecting a runtime.
+3. Set FO4_BUILD_NO_PROJECT_STAGE=1. Set CSF_RELEASE_ROOT to the absolute parent of the source and dependency folders to trim local paths. In the source root run `xmake f -p windows -a x64 -m releasedbg` then `xmake build -j 2 ConditionSystemFramework`. The optional ConditionRegression target builds the regression executable. Xmake resolves other packages using the package lock.
 
-## Features
+## Scripts
 
-- Weapon and armor durability tracking
-- Condition-based damage and armor calculations
-- Weapon jams and configurable wear behavior
-- Loot condition initialization and over-repair support
-- Repair kits and jury-rigging systems
-- JSON-driven weapon, armor, ammo, modifier, exclusion, and repair rules
-- Public durability interface for other F4SE plugins
-- ItemIntegrationFramework integration and optional Prisma UI F4 integration
-- Multiple Fallout 4 runtime generations through CommonLibF4
-
-## UI source
-
-- `ui/actionscript/jury-rigging-menu` contains the CSF jury-rigging menu AS3,
-  its earlier AS2 source, and the Adobe Animate FLA project.
-- `ui/actionscript/condition-cnd-widget-fnv` and
-  `ui/actionscript/condition-cnd-widget-fo4` contain the separate FNV and
-  Fallout 4 CND positioner/runtime FLAs and publish to
-  `ConditionCndWidgetFNV.swf` and `ConditionCndWidgetFO4.swf`.
-- `ui/actionscript/condition-heat-widget` contains the standalone heat-widget
-  AS3 document class and Adobe Animate FLA project.
-- `ui/actionscript/condition-unjam-widget` contains the standalone
-  unjam/diagnostic widget AS3 document class and reconstructed Adobe Animate
-  FLA project for the split unjam backend.
-- `ui/actionscript/jury-rigging-menu` contains the temporary repair/Jury
-  Rigging menu AS3 source, FLA project, and retained AS2 reference source.
-- `ui/actionscript/fallui-patches` contains the four menu scripts modified for
-  CSF workbench buttons, repair navigation, and condition display integration.
-- `ui/prisma/views` contains the CSF-authored condition widget for
-  [Prisma UI 2.0](https://github.com/PRISMA-USER-INTERFACE-FRAMEWORK/Prisma2.0).
-
-The FallUI patch sources are separated from original CSF UI code so their
-provenance is explicit. They require the corresponding game/FallUI menu
-projects and assets; those third-party assets are not included here.
-
-## Requirements
-
-- Windows 10 or later
-- Visual Studio 2022 Build Tools with Desktop development with C++
-- Git
-- XMake 3.0 or later
-- A CommonLibF4 checkout selected by the build environment
-- Fallout 4 Script Extender
-- [ItemIntegrationFramework](https://github.com/wushen233/ItemIntegrationFramework)
-
-ItemIntegrationFramework is a required runtime dependency. Prisma UI F4 is an
-optional integration and is discovered by the plugin at runtime.
-
-## Build
-
-This project must be built against an existing CommonLibF4 checkout. When run
-inside the FO4 workspace, the build script resolves the workspace global
-CommonLibF4 profile. It also accepts `COMMONLIBF4_PATH` or an explicit
-`-CommonLibF4Path`; it never clones a project-local CommonLibF4:
-
-```powershell
-.\scripts\build.ps1
-```
-
-To use an explicit CommonLibF4 checkout:
-
-```powershell
-.\scripts\build.ps1 -CommonLibF4Path D:\path\to\commonlibf4
-```
-
-Manual build:
-
-```powershell
-$env:COMMONLIBF4_PATH = 'D:\path\to\commonlibf4'
-xmake f -P . -y -m releasedbg
-xmake -P . -y ConditionSystemFramework
-```
-
-The dependency checkout must include its `commonlib-shared` submodule.
-
-## Configuration development
-
-Default profile files are under `config/ConditionSystemFramework`. Annotated
-examples and bilingual configuration guides are under `docs/`. Runtime
-packages place the profile directory at:
-
-```text
-Data/F4SE/Plugins/ConditionSystemFramework
-```
-
-The compiled plugin belongs at:
-
-```text
-Data/F4SE/Plugins/ConditionSystemFramework.dll
-```
-
-## License
-
-Original CSF source is released under GPL-3.0-only. Built binaries also contain
-`commonlib-shared` code distributed under GPL-3.0 with the CommonLib Modding
-Exception. Vendored Xbyak files remain under their original BSD-3-Clause
-license. Third-party portions and compatibility patch bases remain subject to
-their respective terms. See `COPYRIGHT`, `THIRD_PARTY_NOTICES.md`, and
-`licenses/commonlib-shared` for details.
+Compile ConditionFramework.psc with the Fallout 4 Papyrus compiler and game imports. The examples also need F4SE script declarations. Keep the DLL and PEX together. See [third-party notices](THIRD_PARTY_NOTICES.md).

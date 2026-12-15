@@ -3,6 +3,7 @@
 #include <vector>
 #include <unordered_map>
 #include <shared_mutex>
+#include <optional>
 #include <cstdint>
 #include <string_view>
 namespace RE {
@@ -88,5 +89,5 @@ namespace ConditionSystem {
     float GetWorkbenchRepairLimit(RE::TESBoundObject* targetObj, RE::ExtraDataList* a_targetExtra);
     float GetRepairKitLimit(float a_kitMaxConditionLimit);
     JuryRigResult EvaluateJuryRigging(RE::TESBoundObject* a_target, RE::ExtraDataList* a_targetExtra, RE::TESBoundObject* a_material, RE::ExtraDataList* a_materialExtra);
-    std::string GetJuryRiggingSkillString(RE::TESBoundObject* a_target, RE::ExtraDataList* a_targetExtra);
+    std::optional<float> GetJuryRiggingSkill(RE::TESBoundObject* a_target, RE::ExtraDataList* a_targetExtra);
 }

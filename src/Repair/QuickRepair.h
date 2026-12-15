@@ -4,6 +4,21 @@
 
 namespace ConditionSystem::Repair
 {
+    enum class MaterialAction { Block, Ask, Consume, Refresh };
+
+    struct MaterialProtection {
+        bool locked, equipped, favorite, legendary;
+        constexpr bool operator==(const MaterialProtection&) const = default;
+
+        constexpr MaterialAction Action(bool warnFavorite, bool warnLegendary, const MaterialProtection* approved) const
+        {
+            if (locked) return MaterialAction::Block;
+            if (approved) return *this == *approved ? MaterialAction::Consume : MaterialAction::Refresh;
+            if (equipped || (favorite && warnFavorite) || (legendary && warnLegendary)) return MaterialAction::Ask;
+            return MaterialAction::Consume;
+        }
+    };
+
     enum class JuryMenuAction { Show, AtLimit, NoMaterials, Close };
 
     constexpr JuryMenuAction ResolveJuryMenu(bool opening, bool hasChoices, float before, float limit)

@@ -130,6 +130,35 @@ namespace ConditionSystem
         return states;
     }
 
+    bool WeaponFaultController::RebindTransferred(const WeaponInstanceIdentity& from, const WeaponInstanceIdentity& to)
+    {
+        if (!from.IsValid() || !to.IsValid() || from.weaponFormID != to.weaponFormID ||
+            !from.ExtraKey() || !to.ExtraKey() || from == to) return false;
+        std::lock_guard lock(_mutex);
+        for (const auto& entry : _inactive)
+            if (entry.currentWeapon == to) return false;
+        const bool selected = _state.currentWeapon == to;
+        if (selected && HasState(_state)) return false;
+        auto it = std::find_if(_inactive.begin(), _inactive.end(),
+            [&](const auto& entry) { return entry.currentWeapon == from; });
+        const bool active = _state.currentWeapon == from;
+        if (!active && it == _inactive.end()) return false;
+        auto& entry = active ? _state : *it;
+        if (!HasState(entry)) return false;
+        entry.currentWeapon = to;
+        if (entry.heatOwner == from) entry.heatOwner = to;
+        if (entry.faultOwner == from) {
+            entry.faultOwner = to;
+            entry.faultRevision = AllocateFaultRevisionLocked();
+        }
+        if (selected) {
+            _state = std::move(entry);
+            _inactive.erase(it);
+        }
+        PublishTransitionLocked(__func__);
+        return true;
+    }
+
     void WeaponFaultController::RestoreStates(const WeaponInstanceIdentity& active, const std::vector<WeaponFaultSnapshot>& states)
     {
         std::lock_guard lock(_mutex);

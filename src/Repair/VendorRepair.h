@@ -4,7 +4,10 @@
 #include <string_view>
 #include <span>
 
+namespace RE { class Actor; }
+
 namespace ConditionSystem::VendorRepair {
+    int ServiceSkill(RE::Actor* actor);
     void Register(const FUSIONHUD_Api& host);
     void Hint(void*, const void* reference, FUSIONHUD_RolloverHintSink* sink);
     bool Action(std::uint64_t revision, std::string_view action);

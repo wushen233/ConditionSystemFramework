@@ -1,74 +1,24 @@
-# Third-Party Notices
+# CSF 2.0.0 R101 third-party notices
 
-This repository contains the independently maintained native backend and UI
-source for ConditionSystemFramework. It does not contain compiled SWF files,
-FallUI media assets, plugin records, Papyrus binaries, or other compiled game
-assets.
+CSF-authored material is licensed under GPL-3.0-only. See LICENSE and the source archive's CONTRIBUTING.md. Each dependency retains its own terms. Supply the matching CSF source and native dependency source archives alongside the installer.
 
-## UI integration
+## Plugin dependencies
 
-### FallUI compatibility patches
+- [CommonLibF4](https://github.com/Dear-Modding-FO4/commonlibf4) at 55a0e7b975fa1a9f6639dba690c7f5e3f118bba9 uses GPL-3.0-or-later with the Modding Exception and GPL-3.0 Linking Exception (with Corresponding Source). The commonlib-shared revision is 5408d22adf937cc00e0ccd4bdeef66021172884d. See licenses/commonlibf4 and licenses/commonlib-shared for both license and exception texts. The original MIT attribution is in licenses/native/commonlibf4/MIT. The DearModdingUI-API headers at acabd633c9d3b9c774247c635b6fe2a22f9807ea carry GPL v3.
+- [Fusion Framework](https://github.com/Bryant-21/fusion-framework-fo4) and [Fusion HUD](https://github.com/Bryant-21/fusion-hud-fo4) by Bryant-21 and contributors are GPL-3.0-or-later. CSF uses their headers and compiles the Framework consumer files Require.cpp and Task.cpp. See licenses/FusionFramework and licenses/fusion-hud-fo4 for upstream license texts, attribution and asset credits. Those upstream inventories describe the original projects. For CSF's CommonLibF4 build, the pinned license and exceptions above apply.
+- The installer contains no Fusion runtime, translation tables for Fusion itself, map textures, fonts or PipboyTabs.swf. Game content and the original Fusion installations are separate prerequisites.
+- Xbyak retains its copyright and license in licenses/native/Xbyak/COPYRIGHT. The Open Animation Replacer F4 API and condition headers carry their authors' redistribution instructions in src/OAR. The runtime is obtained separately.
 
-`ui/actionscript/fallui-patches` contains ActionScript menu files modified for
-ConditionSystemFramework interoperability. The CSF additions are released as
-source, but the underlying Fallout 4 and FallUI portions remain the property of
-their respective authors and are not relicensed by the repository GPL-3.0-only
-license.
-No FallUI fonts, icons, FLA projects, or compiled SWF files are included.
+## Native library notices
 
-### Prisma UI 2.0
+Directory names under licenses/native identify the package versions. The native source archive includes the selected code and records source revisions or package checksums. The compiler, Windows SDK, F4SE and the game are obtained separately.
 
-`ui/prisma/views/csf_condition_widget.html` is an original CSF view that uses
-the Prisma UI F4 bridge. The Prisma UI framework is not vendored. Obtain it
-from its [official repository](https://github.com/PRISMA-USER-INTERFACE-FRAMEWORK/Prisma2.0),
-where it is distributed under its own `LICENSE.md` terms.
-
-## Vendored source
-
-### Xbyak
-
-The `src/xbyak` directory contains Xbyak by MITSUNARI Shigeo. Xbyak is
-distributed under the 3-Clause BSD License. Its original copyright and license
-text are retained in `src/xbyak/COPYRIGHT`.
-
-### Prisma UI F4 API header
-
-`src/PrismaUI_F4_API.h` is the public modder API header distributed by Prisma
-UI F4 for copying into consumer projects. Prisma UI F4 itself is not included.
-
-### ItemIntegrationFramework API header
-
-`src/IIF_API.h` is maintained by the same project author and is included so
-the optional ItemIntegrationFramework integration can be built independently.
-
-## CommonLibF4 and commonlib-shared
-
-This project is built against
-[Dear-Modding-FO4/commonlibf4](https://github.com/Dear-Modding-FO4/commonlibf4)
-at commit `ca31eeb6c7353555973bc351c6733d6492f2c66e`. CommonLibF4's top-level
-code is distributed under the MIT License.
-
-That revision statically links
-[Dear-Modding-FO4/commonlib-shared](https://github.com/Dear-Modding-FO4/commonlib-shared)
-at commit `f0b1670ee9caac2e349497f6f3c08a69633a8ea7`. `commonlib-shared` is
-distributed under GPL-3.0 with a Modding Exception. The exception permits
-Modded Code to link with `commonlib-shared` without causing that Modded Code to
-be covered by the GPL. Project-authored source in this repository therefore
-is distributed under the repository GPL-3.0-only license.
-
-Copies of the applicable GPL-3.0 text and Modding Exception are retained in
-`licenses/commonlib-shared/LICENSE` and `licenses/commonlib-shared/EXCEPTIONS`.
-
-## Build dependencies
-
-The following projects are obtained separately by the build system and are not
-vendored in this repository:
-
-- Dear ImGui, MIT License.
-- Microsoft Detours, MIT License.
-- MinHook, 2-Clause BSD License.
-- SimpleIni, MIT License.
-- JSON for Modern C++, MIT License.
-- TinyXML-2, zlib License.
-
-Refer to each dependency's source distribution for its complete license text.
+| Library | Notice |
+| --- | --- |
+| Dear ImGui 1.92.7 | MIT, headers for the Fusion integration |
+| nlohmann/json 3.12.0 | MIT |
+| toml11 4.4.0 | MIT |
+| spdlog 1.16.0 | MIT, built with std_format enabled |
+| Microsoft Detours 2023.6.8 | MIT |
+| MinHook 1.3.4 | BSD terms, including the bundled HDE notices |
+| TinyXML-2 11.0.0 | zlib-style license |

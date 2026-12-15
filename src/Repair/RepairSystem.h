@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 struct FUSIONHUD_Api;
+struct FUSIONHUD_PipboyTabSink;
 
 #include <cstdint>
 #include <string>
@@ -66,6 +67,9 @@ namespace ConditionSystem::Repair
     void OpenEquippedRepair(const FUSIONHUD_Api& host);
     void OpenFusionJuryRigging(const FUSIONHUD_Api& host, RE::TESBoundObject* object,
         const RE::ExtraDataList* extra, std::uint32_t stackIndex);
+    void JuryPage(void*, const char*, std::uint32_t, FUSIONHUD_PipboyTabSink*);
+    void JuryInput(void*, const char*, const char*, std::uint32_t);
+    void CloseJuryPage();
     void FusionJuryRiggingAction(std::uint64_t revision, std::string_view action, std::uint32_t row);
     
 
@@ -75,12 +79,12 @@ namespace ConditionSystem::Repair
     
     void RegisterEquipEventSink();
     
-    void Papyrus_UseRepairKit(std::monostate, RE::Actor* akActor, RE::TESBoundObject* akKit);
     bool Papyrus_IsConditionManaged(std::monostate, RE::TESBoundObject* a_item);
     float Papyrus_GetEquippedWeaponConditionPct(std::monostate, RE::Actor* a_actor);
     bool Papyrus_SetEquippedWeaponConditionPct(std::monostate, RE::Actor* a_actor, float a_percent);
     bool Papyrus_ModEquippedWeaponConditionPct(std::monostate, RE::Actor* a_actor, float a_deltaPercent);
     float Papyrus_GetEquippedArmorConditionPct(std::monostate, RE::Actor* a_actor);
     bool Papyrus_CanJuryRig(std::monostate, RE::TESBoundObject* a_target, RE::TESBoundObject* a_material);
+    void MarkProfilesReady();
     bool RegisterPapyrusFunctions(RE::BSScript::IVirtualMachine* a_vm);
 }
