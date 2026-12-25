@@ -203,7 +203,7 @@ namespace ConditionSystem::FusionSettings
             index.push_back({row.label, row.group, row.help, std::string("@") + o.group});
         }
         if (!fusionui::Register(page, {.name = "CSFSettings", .settings = true, .settingsLabel = page.title.c_str(),
-                .settingsCategory = "Fusion", .settingsVersion = "2.0.0", .settingsReset = [] { page.Apply(true); }})) {
+                .settingsCategory = "wushen", .settingsVersion = "2.0.0", .settingsReset = [] { page.Apply(true); }})) {
             REX::ERROR("[CSF] Fusion settings registration failed");
             return;
         }
