@@ -239,7 +239,7 @@ namespace ConditionSystem::FusionHudCondition
 
         void Inspect(void*, const FUSIONHUD_InspectSubject* subject, FUSIONHUD_InspectItem* out, FUSIONHUD_InspectEffectSink*)
         {
-            if (!FUSIONHUD_HAS(FUSIONHUD_InspectSubject, subject, extra) ||
+            if (!subject || !out || !FUSIONHUD_HAS(FUSIONHUD_InspectSubject, subject, extra) ||
                 !FUSIONHUD_HAS(FUSIONHUD_InspectItem, out, condition)) return;
             if (const auto condition = SubjectCondition(*subject)) {
                 fusionhud::Claim(out, FUSIONHUD_INSPECT_CONDITION, &FUSIONHUD_InspectItem::condition, *condition);
@@ -280,7 +280,16 @@ namespace ConditionSystem::FusionHudCondition
         fusionframework::translations::Load("CSF_Fusion", language == "zhhans" ? "cn" : language);
         REX::INFO("[CSF] Fusion repair language={} label={}", language, LOC("$CSF_MCM_SectionJuryMenu"));
         const auto* host = fusionhud::FindHost();
-        if (!host || !host->registerProvider) return;
+        if (!host || !host->registerProvider) {
+            REX::WARN("[CSF] Fusion HUD provider API unavailable or incompatible. Condition cards and HUD repair controls disabled.");
+            return;
+        }
+        REX::INFO("[CSF] Fusion HUD ABI={} bytes={} pipboySelection={} repair={}", host->abiVersion, host->size,
+            host->pipboySelection != nullptr, host->repairShow && host->repairHide);
+        if (!host->pipboySelection)
+            REX::WARN("[CSF] Fusion HUD has no Pip-Boy selection API. Jury repair tab disabled.");
+        if (!host->repairShow || !host->repairHide)
+            REX::WARN("[CSF] Fusion HUD repair API unavailable. Vendor and quick repair controls disabled.");
 
         FUSIONHUD_Provider provider{};
         provider.size = sizeof(provider);

@@ -36,6 +36,13 @@ target("ConditionSystemFramework")
     add_files("src/**.cpp")
     add_headerfiles("src/**.h")
     add_includedirs("src")
+    local fusion_framework_root = os.getenv("FUSIONFRAMEWORK_DIR")
+    if fusion_framework_root and fusion_framework_root ~= "" then
+        if not os.isfile(path.join(fusion_framework_root, "include", "fusionframework", "SettingsBackup.h")) then
+            raise("Fusion Framework 4.x SDK with SettingsBackup.h required. Check FUSIONFRAMEWORK_DIR.")
+        end
+        add_includedirs(path.join(fusion_framework_root, "include"))
+    end
     set_pcxxheader("src/pch.h")
     set_encodings("utf-8")
     add_cxxflags("/utf-8", { force = true, tools = { "msvc", "clang-cl" } })

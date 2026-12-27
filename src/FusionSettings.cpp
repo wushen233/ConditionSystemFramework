@@ -3,6 +3,8 @@
 #include "ConditionUI.h"
 #include "Translation.h"
 #include <fusionframework/Paths.h>
+#include <fusionframework/SettingsBackup.h>
+#include <vector>
 #include <fusionui/Settings.h>
 #include <fusionui/modern/Widgets.h>
 #include <cmath>
@@ -46,6 +48,59 @@ namespace ConditionSystem::FusionSettings
             return store;
         }
 
+        void QueueReload()
+        {
+            if (auto* tasks = F4SE::GetTaskInterface())
+                tasks->AddTask([] { SettingsManager::GetSingleton()->Load(); });
+        }
+
+        void RegisterBackup()
+        {
+            namespace backup = fusionframework::backup;
+            std::vector<backup::Label> labels{
+                {"General", "bEnable", "$CSF_Backup_bEnable"},
+                {"General", "fWidgetScale", "$CSF_Backup_fWidgetScale"},
+                {"General", "fWidgetX", "$CSF_Backup_fWidgetX"},
+                {"General", "fWidgetY", "$CSF_Backup_fWidgetY"},
+                {"General", "iSwfCndStyle", "$CSF_Backup_iSwfCndStyle"},
+                {"General", "iWidgetType", "$CSF_Backup_iWidgetType"},
+                {"Mechanics", "fLinearMinMult", "$CSF_Backup_fLinearMinMult"},
+                {"Mechanics", "fPenaltyMultLow", "$CSF_Backup_fPenaltyMultLow"},
+                {"Mechanics", "fPenaltyMultMid", "$CSF_Backup_fPenaltyMultMid"},
+                {"Mechanics", "fPenaltyThreshold", "$CSF_Backup_fPenaltyThreshold"},
+                {"Mechanics", "iVendorRate", "$CSF_Backup_iVendorRate"},
+                {"UI", "bShowItemCardCND", "$CSF_Backup_bShowItemCardCND"},
+                {"UI", "bShowWidgetText", "$CSF_Backup_bShowWidgetText"},
+                {"UI", "bUseCustomColor", "$CSF_Backup_bUseCustomColor"},
+                {"UI", "fHeatWidgetScale", "$CSF_Backup_fHeatWidgetScale"},
+                {"UI", "fHeatWidgetX", "$CSF_Backup_fHeatWidgetX"},
+                {"UI", "fHeatWidgetY", "$CSF_Backup_fHeatWidgetY"},
+                {"UI", "fJuryStatsOffsetX", "$CSF_Backup_fJuryStatsOffsetX"},
+                {"UI", "fJuryStatsOffsetY", "$CSF_Backup_fJuryStatsOffsetY"},
+                {"UI", "fJuryStatsRowSpacing", "$CSF_Backup_fJuryStatsRowSpacing"},
+                {"UI", "fUnjamScale", "$CSF_Backup_fUnjamScale"},
+                {"UI", "fUnjamX", "$CSF_Backup_fUnjamX"},
+                {"UI", "fUnjamY", "$CSF_Backup_fUnjamY"},
+                {"UI", "iCndColorMode", "$CSF_Backup_iCndColorMode"},
+                {"UI", "iHeatColorMode", "$CSF_Backup_iHeatColorMode"},
+                {"UI", "iHeatWidgetType", "$CSF_Backup_iHeatWidgetType"},
+                {"UI", "iItemCardCNDPosition", "$CSF_Backup_iItemCardCNDPosition"},
+                {"UI", "iJuryStatsColorMode", "$CSF_Backup_iJuryStatsColorMode"},
+                {"UI", "iUnjamColorMode", "$CSF_Backup_iUnjamColorMode"},
+                {"UI", "iUnjamWidgetType", "$CSF_Backup_iUnjamWidgetType"},
+                {"UI", "sCustomColor", "$CSF_Backup_sCustomColor"},
+            };
+            for (const auto& o : options) labels.push_back({o.table, o.key, o.label});
+            const auto result = backup::Register({sizeof(backup::FileV1), "ConditionSystemFramework", "$CSF_ModName",
+                labels.data(), static_cast<std::uint32_t>(labels.size()), QueueReload});
+            if (result == backup::Result::Registered)
+                REX::INFO("[CSF] Fusion backup v1 registered file=ConditionSystemFramework.toml labels={}", labels.size());
+            else if (result == backup::Result::Unavailable)
+                REX::WARN("[CSF] Fusion backup v1 unavailable. Settings remain local. Install a Framework build with third-party backups.");
+            else
+                REX::ERROR("[CSF] Fusion backup v1 registration rejected for ConditionSystemFramework.toml");
+        }
+
         struct Row {
             Option spec;
             std::string group, label, help, first, second;
@@ -86,10 +141,7 @@ namespace ConditionSystem::FusionSettings
                 failed = !saved;
                 edits = {};
                 pending = false;
-                if (saved) {
-                    if (auto* tasks = F4SE::GetTaskInterface())
-                        tasks->AddTask([] { SettingsManager::GetSingleton()->Load(); });
-                }
+                if (saved) QueueReload();
             }
 
             void Draw(const fusionui::FrameContext&) override
@@ -207,6 +259,7 @@ namespace ConditionSystem::FusionSettings
             REX::ERROR("[CSF] Fusion settings registration failed");
             return;
         }
+        RegisterBackup();
         fusionui::SetSettingsIndex(page, index);
         REX::INFO("[CSF] Fusion settings registered: {} rows", index.size());
     }

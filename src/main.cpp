@@ -234,6 +234,8 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(const F4SE::LoadIn
             loadSucceeded = true;  // Keep the F4SE listener that reports the missing dependency.
             return;
         }
+        static_assert(FUSIONFRAMEWORK_VERSION_MAJOR == 4, "Use the Fusion Framework 4.x SDK");
+        REX::INFO("[CSF] Fusion Framework 4.x version and imported functions verified.");
         REL::GetTrampoline().create(1024);
         if (!ConditionSystem::Hooks::InstallAll()) {
             REX::ERROR("[CSF] Required runtime hooks failed; rejecting plugin load.");
