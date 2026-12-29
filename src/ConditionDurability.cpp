@@ -793,7 +793,7 @@ namespace ConditionSystem
         }
 
         std::optional<WeaponWearPlan> BuildWeaponWearPlan(
-            const fusionframework::condition::EquipmentSelection& captured, bool wasOverheatedOverride = false)
+            const fusionframework::condition::EquipmentSelection& captured, std::optional<bool> wasOverheatedOverride = std::nullopt)
         {
             using namespace fusionframework::condition;
             auto selected = RefreshSelection(captured);
@@ -842,8 +842,9 @@ namespace ConditionSystem
             if (cost <= 0.0f) return std::nullopt;
 
             const auto identity = BuildWeaponInstanceIdentity(weapon, stack);
-            const auto fault = GetWeaponFaultSnapshot();
-            if (wasOverheatedOverride || (fault.IsOverheated() && fault.heatOwner == identity)) {
+            const bool hot = wasOverheatedOverride ? *wasOverheatedOverride :
+                g_weaponFaultController.SnapshotFor(identity).IsOverheated();
+            if (hot) {
                 cost *= std::clamp(g_mcmSettings.overheatWearMultiplier.load(), 1.0f, 10.0f);
             }
 
@@ -869,6 +870,7 @@ namespace ConditionSystem
 
             if (plan.remainingPoints <= 0.0f) {
                 ClearWeaponFault(plan.identity);
+                g_weaponFaultController.ResetHeatForWeapon(plan.identity);
                 if (auto* tasks = F4SE::GetTaskInterface()) {
                     tasks->AddTask([] {
                         RE::SendHUDMessage::ShowHUDMessage(
@@ -884,15 +886,17 @@ namespace ConditionSystem
                 const float threshold = g_mcmSettings.jamThreshold.load();
                 if (canJam && threshold > 0.0f && plan.finalHealth < threshold && plan.finalHealth > 0.0f &&
                     RollForJam(plan.finalHealth, mechanism)) {
-                    if (GetEquippedWeaponInstanceIdentity() != plan.identity) {
+                    const bool left = GetEquippedWeaponInstanceIdentity() != plan.identity;
+                    if (left && GetEquippedWeaponInstanceIdentity(1) != plan.identity) {
                         if (g_mcmSettings.enableLogging.load())
                             REX::INFO("[CSF][InstanceAudit] R53 action=skip_stale_wear form={:08X} extra={:X}",
                                 plan.identity.weaponFormID, plan.identity.ExtraKey());
                         return;
                     }
                     if (mechanism == WeaponMechanism::EnergyFault) {
-                        StartEnergyFault();
-                    } else if (StartBallisticJam()) {
+                        if (g_weaponFaultController.StartEnergyFault(plan.identity, g_mcmSettings.energyFaultDuration.load(), left))
+                            RE::SendHUDMessage::ShowHUDMessage("$CSF_EnergyFault", "WPNPistol10mmFireDry", true, true);
+                    } else if (g_weaponFaultController.StartBallisticJam(plan.identity, left)) {
                         RE::SendHUDMessage::ShowHUDMessage("$CSF_JammedNeedReload", "WPNPistol10mmFireDry", true, true);
                     }
                 }
@@ -979,12 +983,12 @@ namespace ConditionSystem
         }
     }
 
-    void DeductEquippedWeaponDurability(RE::Actor* actor, bool requireMelee)
+    void DeductEquippedWeaponDurability(RE::Actor* actor, bool requireMelee, std::uint32_t hand)
     {
         if (frameworkWeaponWearRegistered.load(std::memory_order_acquire)) return;
         if (!actor || actor != RE::PlayerCharacter::GetSingleton() || !actor->currentProcess) return;
         RE::BGSObjectInstance equipped{ nullptr, nullptr };
-        actor->GetEquippedItem(&equipped, RE::BGSEquipIndex{ 0 });
+        actor->GetEquippedItem(&equipped, RE::BGSEquipIndex{ hand });
         auto* weapon = equipped.object ? equipped.object->As<RE::TESObjectWEAP>() : nullptr;
         if (!weapon) return;
 
@@ -992,11 +996,13 @@ namespace ConditionSystem
         if (type == RE::WEAPON_TYPE::kGrenade || type == RE::WEAPON_TYPE::kMine ||
             requireMelee != (weapon->weaponData.ammo == nullptr)) return;
 
-        const auto selected = fusionframework::condition::SelectEquippedWeapon(*actor, equipped);
+        const auto selected = fusionframework::condition::SelectEquippedWeapon(*actor, equipped, hand);
+        if (!selected || !selected->stack) return;
+        const auto owner = BuildWeaponInstanceIdentity(weapon, selected->stack.get());
+        const bool wasOverheated = g_weaponFaultController.SnapshotFor(owner).IsOverheated();
+        if (!requireMelee) ProcessWeaponHeat(actor, selected->stack.get());
         auto* tasks = F4SE::GetTaskInterface();
-        if (!selected || !tasks) return;
-        const auto fault = GetWeaponFaultSnapshot();
-        const bool wasOverheated = fault.IsOverheated() && fault.heatOwner == BuildWeaponInstanceIdentity(weapon, selected->stack.get());
+        if (!tasks || !g_mcmSettings.enableWeaponCondition.load()) return;
         tasks->AddTask([selection = *selected, wasOverheated] { WearSelectedWeapon(selection, wasOverheated); });
     }
 

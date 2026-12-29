@@ -412,24 +412,11 @@ namespace ConditionSystem::Repair
             }
 
             if (baseForm->Is(RE::ENUM_FORM_ID::kWEAP)) {
-                if (isEquipped) {
-                    ConditionSystem::WeaponInstanceIdentity activeWeapon{};
-                    auto weapon = baseForm->As<RE::TESObjectWEAP>();
-                    for (auto& item : player->inventoryList->data) {
-                        if (item.object == baseForm) {
-                            for (auto s = item.stackData.get(); s; s = s->nextStack.get()) {
-                                if (s->IsEquipped()) {
-                                    activeWeapon = ConditionSystem::BuildWeaponInstanceIdentity(weapon, s);
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                    ConditionSystem::SetActiveWeaponInstance(activeWeapon);
-                }
-                else {
-                    ConditionSystem::SetActiveWeaponInstance({});
-                    ConditionSystem::ConditionUI::ShowUnjammingUI(false);
+                // Equip events also fire for the offhand, before the new loadout has settled.
+                if (auto* tasks = F4SE::GetTaskInterface()) {
+                    tasks->AddTask([] {
+                        ConditionSystem::SetActiveWeaponInstance(ConditionSystem::GetEquippedWeaponInstanceIdentity());
+                    });
                 }
             }
 

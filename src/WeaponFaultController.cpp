@@ -195,27 +195,31 @@ namespace ConditionSystem
         PublishTransitionLocked(__func__);
     }
 
-    bool WeaponFaultController::StartBallisticJam(WeaponInstanceIdentity a_owner)
+    bool WeaponFaultController::StartBallisticJam(WeaponInstanceIdentity a_owner, bool offhand)
     {
         if (!a_owner.IsValid()) return false;
 
         std::lock_guard lock(_mutex);
+        const auto primary = _state.currentWeapon;
         ActivateLocked(a_owner);
         _state.faultOwner = a_owner;
         _state.faultType = FaultType::BallisticJam;
         _state.faultRevision = AllocateFaultRevisionLocked();
         _state.energyFaultRemaining = 0.0f;
+        if (offhand) ActivateLocked(primary);
         PublishTransitionLocked(__func__);
         return true;
     }
 
-    bool WeaponFaultController::StartEnergyFault(WeaponInstanceIdentity a_owner, float a_duration)
+    bool WeaponFaultController::StartEnergyFault(WeaponInstanceIdentity a_owner, float a_duration, bool offhand)
     {
         if (!a_owner.IsValid()) return false;
 
         std::lock_guard lock(_mutex);
+        const auto primary = _state.currentWeapon;
         ActivateLocked(a_owner);
         if (_state.faultType == FaultType::BallisticJam && _state.faultOwner == a_owner) {
+            if (offhand) ActivateLocked(primary);
             PublishTransitionLocked(__func__);
             return false;
         }
@@ -224,6 +228,7 @@ namespace ConditionSystem
         _state.faultType = FaultType::EnergySystemFault;
         _state.faultRevision = AllocateFaultRevisionLocked();
         _state.energyFaultRemaining = std::clamp(a_duration, 0.1f, 5.0f);
+        if (offhand) ActivateLocked(primary);
         PublishTransitionLocked(__func__);
         return true;
     }
@@ -266,7 +271,7 @@ namespace ConditionSystem
     bool WeaponFaultController::ClearFaultIfMatches(
         WeaponInstanceIdentity a_owner,
         FaultType a_expectedType,
-        std::uint64_t a_expectedRevision)
+        std::uint64_t a_expectedRevision, bool offhand)
     {
         if (!a_owner.IsValid() || a_expectedRevision == 0 ||
             (a_expectedType != FaultType::BallisticJam && a_expectedType != FaultType::EnergySystemFault)) {
@@ -274,6 +279,16 @@ namespace ConditionSystem
         }
 
         std::lock_guard lock(_mutex);
+        if (offhand) {
+            const auto it = std::find_if(_inactive.begin(), _inactive.end(), [&](const auto& state) {
+                return state.faultOwner == a_owner && state.faultType == a_expectedType &&
+                    state.faultRevision == a_expectedRevision;
+            });
+            if (it == _inactive.end()) return false;
+            RestoreOverheatIfNeededLocked(*it);
+            if (!HasState(*it)) _inactive.erase(it);
+            return true;
+        }
         if (_state.faultOwner != a_owner ||
             _state.faultType != a_expectedType ||
             _state.faultRevision != a_expectedRevision) {
@@ -299,10 +314,20 @@ namespace ConditionSystem
     WeaponFaultSnapshot WeaponFaultController::ResetHeatForWeapon(WeaponInstanceIdentity a_owner)
     {
         std::lock_guard lock(_mutex);
+        auto reset = [&](WeaponFaultSnapshot& state) {
+            state.weaponHeat = 0.0f;
+            state.lastShot = {};
+            if (state.faultType == FaultType::Overheat) RestoreOverheatIfNeededLocked(state);
+        };
         if (_state.currentWeapon == a_owner) {
-            _state.weaponHeat = 0.0f;
-            _state.lastShot = {};
-            if (_state.faultType == FaultType::Overheat) RestoreOverheatIfNeededLocked(_state);
+            reset(_state);
+        } else if (a_owner.IsValid()) {
+            const auto it = std::find_if(_inactive.begin(), _inactive.end(),
+                [&](const auto& state) { return state.currentWeapon == a_owner; });
+            if (it != _inactive.end()) {
+                reset(*it);
+                if (!HasState(*it)) _inactive.erase(it);
+            }
         }
         PublishTransitionLocked(__func__);
         return MakeVisibleSnapshot(_state);

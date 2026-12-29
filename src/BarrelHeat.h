@@ -26,6 +26,7 @@ namespace ConditionSystem::BarrelHeat
 
     void LoadVisuals(const std::filesystem::path& directory);
     void Configure(bool glow, bool haze, bool material, bool automatic);
+    void ObserveOffhand(bool hot);
     void RequestFrame();
     void Reset();
 }

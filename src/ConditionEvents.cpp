@@ -75,6 +75,29 @@ namespace ConditionSystem
 
         std::mutex s_weaponFireGateMutex;
         WeaponFireGateState s_weaponFireGate;
+        MagazineState fireMagazines[2];
+
+        // Shared reserve ammo cannot distinguish two pistols using the same ammunition.
+        std::optional<unsigned> DualFireMask(RE::Actor* actor)
+        {
+            if (!actor) return std::nullopt;
+            const auto left = GetEquippedWeaponInstanceIdentity(1);
+            const auto right = GetEquippedWeaponInstanceIdentity();
+            std::lock_guard lock(s_weaponFireGateMutex);
+            if (!left.IsValid() || left == right) {
+                if (fireMagazines[1].owner.IsValid()) {
+                    for (auto& magazine : fireMagazines) magazine = {};
+                    s_weaponFireGate = {};
+                }
+                return std::nullopt;
+            }
+            unsigned mask = 0;
+            for (unsigned hand = 0; hand < 2; ++hand) {
+                if (fireMagazines[hand].Observe(hand ? left : right, actor->GetCurrentAmmoCount(RE::BGSEquipIndex{hand})) < 0)
+                    mask |= 1u << hand;
+            }
+            return mask;
+        }
 
         [[nodiscard]] EquippedAmmoSnapshot GetEquippedAmmoSnapshot(RE::Actor* a_actor)
         {
@@ -118,7 +141,7 @@ namespace ConditionSystem
 
         void RefreshWeaponFireBaseline(RE::Actor* a_actor)
         {
-            if (IsFrameworkWeaponWearRegistered()) return;
+            if (IsFrameworkWeaponWearRegistered() || DualFireMask(a_actor).has_value()) return;
             auto snapshot = GetEquippedAmmoSnapshot(a_actor);
             std::lock_guard<std::mutex> lock(s_weaponFireGateMutex);
 
@@ -229,34 +252,29 @@ namespace ConditionSystem
             }
 
             auto player = RE::PlayerCharacter::GetSingleton();
-            if (!ShouldAcceptWeaponFireEvent(player)) {
+            const auto dual = DualFireMask(player);
+            if (dual ? !*dual : !ShouldAcceptWeaponFireEvent(player)) {
                 if (ConditionSystem::g_mcmSettings.enableLogging.load()) {
                     REX::INFO("[CSF] Ignored weaponFire without ammo consumption: payload={}", a_event.payload.c_str() ? a_event.payload.c_str() : "");
                 }
                 return _ProcessAnimEvent_Original(a_this, a_event, a_source);
             }
 
-            if (ConditionSystem::g_mcmSettings.iJammingPhase.load() == 0) {
-                std::string payloadStr = a_event.payload.c_str() ? a_event.payload.c_str() : "";
-                bool isBashing = false;
-                if (player) player->GetGraphVariableImplBool("bIsBashing", isBashing);
-
-                if (payloadStr != "2" && !isBashing) {
-                    DeductEquippedWeaponDurability(player, false);
-                    ProcessWeaponHeat(player, nullptr);
-                }
-            }
-            else {
-                // Phase 1 下开火只扣耐久，不卡壳
-                DeductEquippedWeaponDurability(player, false);
-                ProcessWeaponHeat(player, nullptr);
+            bool bashing = false;
+            if (player) player->GetGraphVariableImplBool("bIsBashing", bashing);
+            if (dual || g_mcmSettings.iJammingPhase.load() != 0 || (!bashing && a_event.payload != "2")) {
+                const unsigned mask = dual.value_or(1u);
+                for (unsigned hand = 0; hand < 2; ++hand)
+                    if (mask & (1u << hand)) DeductEquippedWeaponDurability(player, false, hand);
             }
         }
 
         // 3. 处理换弹完成 (ReloadComplete) - 仅限 Phase 1
         else if (a_event.tag == tag_reloadComplete || a_event.tag == tag_weaponReloadComplete) {
             RefreshWeaponFireBaseline(RE::PlayerCharacter::GetSingleton());
-            if (g_isUnjamming.load()) return _ProcessAnimEvent_Original(a_this, a_event, a_source);
+            const auto offhand = GetEquippedWeaponInstanceIdentity(1);
+            if (g_isUnjamming.load() || (offhand.IsValid() && offhand != GetEquippedWeaponInstanceIdentity()))
+                return _ProcessAnimEvent_Original(a_this, a_event, a_source);
             if (IsCurrentWeaponJammed()) {
                 ClearCurrentWeaponFault();
                 RE::SendHUDMessage::ShowHUDMessage("$CSF_UnjamSuccessAlt", nullptr, true, true);

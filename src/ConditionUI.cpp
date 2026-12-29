@@ -23,14 +23,17 @@ namespace ConditionSystem {
         struct Heat { float fraction; bool overheated; };
         std::atomic<Heat> heatState{Heat{-1.f, false}};
 
+        std::atomic<Heat> leftHeat{Heat{-1.f, false}};
+        std::atomic_bool dualActive{}, leftFault{}, rightFault{};
+
         namespace fo = fusionui::fo4;
         class StatusOverlay final : public fusionui::Client
         {
             FUSIONUI_HudElementId heatId{}, gearId{};
             bool reportedHeat{};
-            double warningStart{-1.0};
+            double warningTimes[2]{-1.0, -1.0};
 
-            void DrawHeatWarning(ImU32 color, const FUSIONUI_HudPlacement& at)
+            void DrawHeatWarning(ImU32 color, const FUSIONUI_HudPlacement& at, double& warningStart)
             {
                 const double now = ImGui::GetTime();
                 if (warningStart < 0.0) warningStart = now;
@@ -70,12 +73,20 @@ namespace ConditionSystem {
                 list->AddText(font, px, {x, y}, color, text.c_str());
             }
 
-            void HeatMeter(bool preview, FUSIONUI_HudElementId id)
+            void HeatMeter(bool preview, FUSIONUI_HudElementId id, bool left = false)
             {
-                const auto heat = preview ? Heat{0.65f, false} : heatState.load();
+                const auto heat = preview ? Heat{0.65f, false} : (left ? leftHeat : heatState).load();
+                auto& warningStart = warningTimes[left];
                 if (!preview && (heat.fraction < 0 || !heat.overheated)) warningStart = -1.0;
                 FUSIONUI_HudPlacement at{sizeof(at)};
                 if (!id || !FUSIONUI_HudElements()->place(id, 0, 0, &at)) return;
+                if (!preview && dualActive.load()) {
+                    if (left) at.y += (at.y >= 32.f * at.scale ? -32.f : 32.f) * at.scale;
+                    const bool fault = (left ? leftFault : rightFault).load();
+                    if (fault || heat.fraction >= 0)
+                        ImGui::GetBackgroundDrawList()->AddText(Point(at, fault ? 70.f : 298.f, 6), at.color,
+                            left ? (fault ? "L !" : "L") : (fault ? "R !" : "R"));
+                }
                 namespace palette = fusionui::screens::hud;
                 const auto ink = at.color;
                 if (heat.fraction >= 0) {
@@ -96,7 +107,7 @@ namespace ConditionSystem {
                         if (end <= x) break;
                         list->AddRectFilled(Point(at, x, 13.5f), Point(at, std::min(end, x + 21.1f), 20.5f), color);
                     }
-                    if (hot) DrawHeatWarning(color, at);
+                    if (hot) DrawHeatWarning(color, at, warningStart);
                     else Label(at, std::format("{:.0f}%", fill * 100.f), 22, color);
                 }
             }
@@ -148,6 +159,7 @@ namespace ConditionSystem {
                 if (!hudDrawing.load()) return;
                 fusionui::DrawsHud();
                 HeatMeter(false, heatId);
+                if (dualActive.load()) HeatMeter(false, heatId, true);
                 Gear(false, gearId);
             }
         } overlay;
@@ -163,6 +175,14 @@ namespace ConditionSystem {
     {
         hudDrawing.store(frame != 0);
         if (frame && !fusionui::IsOpen(overlay)) fusionui::Open(overlay);
+    }
+
+    void ConditionUI::UpdateOffhand(bool dual, float heat, bool hot, bool fault)
+    {
+        leftHeat.store({heat, hot});
+        leftFault.store(fault);
+        rightFault.store(dual && (IsCurrentWeaponJammed() || IsCurrentWeaponEnergyFault()));
+        dualActive.store(dual);
     }
 
     void ConditionUI::UpdateHeat(float a_heat, bool a_overheated, bool a_visible) {

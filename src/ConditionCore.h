@@ -93,7 +93,7 @@ namespace ConditionSystem
     WeaponMechanism GetWeaponMechanism(RE::TESObjectWEAP* a_weapon, RE::TESAmmo* a_ammo = nullptr, const WeaponProfile* a_profile = nullptr);
     WeaponMechanism GetEquippedWeaponMechanism();
     bool IsWeaponFaultImmune(RE::BGSInventoryItem::Stack* stack);
-    WeaponMechanism RollReloadFault();
+    WeaponMechanism RollReloadFault(std::uint32_t hand = 0);
     bool IsEnergyWeapon(RE::TESObjectWEAP* a_weapon, RE::TESAmmo* a_ammo = nullptr);
     bool IsEquippedWeaponEnergy();
     bool IsHeatManagedWeapon(RE::TESObjectWEAP* a_weapon, RE::TESAmmo* a_ammo = nullptr);
@@ -107,7 +107,7 @@ namespace ConditionSystem
     bool StartBallisticJam();
     void SetActiveWeaponInstance(const WeaponInstanceIdentity& a_weapon);
     WeaponInstanceIdentity BuildWeaponInstanceIdentity(RE::TESObjectWEAP* a_weapon, RE::BGSInventoryItem::Stack* a_stack);
-    WeaponInstanceIdentity GetEquippedWeaponInstanceIdentity();
+    WeaponInstanceIdentity GetEquippedWeaponInstanceIdentity(std::uint32_t hand = 0);
     WeaponFaultSnapshot GetWeaponFaultSnapshot();
     bool IsCurrentWeaponJammed();
     bool IsCurrentWeaponEnergyFault();
@@ -271,9 +271,9 @@ namespace ConditionSystem
     void SyncAfterGameLoad();
 
     // 扣血（磨损）核心分发逻辑
-    void DeductEquippedWeaponDurability(RE::Actor* a_actor, bool a_requireMelee);
+    void DeductEquippedWeaponDurability(RE::Actor* a_actor, bool a_requireMelee, std::uint32_t hand = 0);
     void DeductEquippedArmorDurability(RE::Actor* a_actor, const RE::TESHitEvent& a_event, std::uint64_t hitId);
     float ProcessPlayerArmorHit(const fusionframework::damage::HealthHit& a_hit);
 
-    void TriggerFullUnjam(RE::Actor* a_actor);
+    void TriggerFullUnjam(RE::Actor* a_actor, std::uint32_t hand = 0);
 }

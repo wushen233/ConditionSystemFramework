@@ -6,6 +6,7 @@ namespace ConditionSystem
     {
         bool RegisterOverlay();
         void HudDrawing(void*, std::int32_t, std::int32_t);
+        void UpdateOffhand(bool dual, float heat, bool hot, bool fault);
         void UpdateHeat(float heat, bool overheated, bool visible);
         void ShowUnjammingUI(bool show);
     }

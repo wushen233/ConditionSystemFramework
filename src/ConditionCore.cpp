@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "BarrelHeat.h"
 #include "FusionSettings.h"
+#include <fusionframework/Condition.h>
 #include "ConditionCore.h"
 #include "ConditionUI.h"
 #include "ClassificationManager.h"
@@ -335,7 +336,7 @@ namespace ConditionSystem
             previous = sample;
         }
 
-        EquippedHeatWeapon GetEquippedHeatWeapon()
+        EquippedHeatWeapon GetEquippedHeatWeapon(std::uint32_t hand = 0)
         {
             EquippedHeatWeapon result;
             auto player = RE::PlayerCharacter::GetSingleton();
@@ -347,59 +348,17 @@ namespace ConditionSystem
                 return type == RE::WEAPON_TYPE::kGrenade || type == RE::WEAPON_TYPE::kMine;
             };
 
-            auto findEquippedStack = [&](RE::TESObjectWEAP* a_weapon) {
-                if (!a_weapon || isThrownWeapon(a_weapon)) return false;
-                for (auto& item : player->inventoryList->data) {
-                    if (item.object != a_weapon) continue;
-                    for (auto stack = item.stackData.get(); stack; stack = stack->nextStack.get()) {
-                        if (!stack->IsEquipped()) continue;
-                        result.weapon = a_weapon;
-                        result.stack = stack;
-                        result.ammo = a_weapon->weaponData.ammo;
-                        if (stack->extra) {
-                            auto instExtra = stack->extra->GetByType<RE::ExtraInstanceData>();
-                            if (instExtra && instExtra->data) {
-                                auto instance = static_cast<RE::TESObjectWEAP::InstanceData*>(instExtra->data.get());
-                                if (instance && instance->ammo) result.ammo = instance->ammo;
-                            }
-                        }
-                        return true;
-                    }
-                }
-                return false;
-            };
-
-            // GetEquippedItem represents the weapon currently used by the active
-            // hand. This is important when a grenade slot and a firearm are both
-            // marked equipped in the inventory list.
             RE::BGSObjectInstance equipped{ nullptr, nullptr };
-            RE::BGSEquipIndex equipIndex{ 0 };
-            if (auto* current = player->GetEquippedItem(&equipped, equipIndex); current && current->object) {
-                auto currentWeapon = current->object->As<RE::TESObjectWEAP>();
-                if (!currentWeapon || isThrownWeapon(currentWeapon)) return result;
-                findEquippedStack(currentWeapon);
-                return result;
-            }
-
-            for (auto& item : player->inventoryList->data) {
-                auto weapon = item.object ? item.object->As<RE::TESObjectWEAP>() : nullptr;
-                if (!weapon) continue;
-                if (isThrownWeapon(weapon)) continue;
-                for (auto stack = item.stackData.get(); stack; stack = stack->nextStack.get()) {
-                    if (!stack->IsEquipped()) continue;
-                    result.weapon = weapon;
-                    result.stack = stack;
-                    result.ammo = weapon->weaponData.ammo;
-                    if (stack->extra) {
-                        auto instExtra = stack->extra->GetByType<RE::ExtraInstanceData>();
-                        if (instExtra && instExtra->data) {
-                            auto instance = static_cast<RE::TESObjectWEAP::InstanceData*>(instExtra->data.get());
-                            if (instance && instance->ammo) result.ammo = instance->ammo;
-                        }
-                    }
-                    return result;
-                }
-            }
+            player->GetEquippedItem(&equipped, RE::BGSEquipIndex{ hand });
+            auto* weapon = equipped.object ? equipped.object->As<RE::TESObjectWEAP>() : nullptr;
+            if (!weapon || isThrownWeapon(weapon)) return result;
+            const auto selected = fusionframework::condition::SelectEquippedWeapon(*player, equipped, hand);
+            if (!selected || !selected->stack) return result;
+            result.weapon = weapon;
+            result.stack = selected->stack.get();
+            result.ammo = weapon->weaponData.ammo;
+            if (auto* instance = static_cast<RE::TESObjectWEAP::InstanceData*>(selected->instance.get());
+                instance && instance->ammo) result.ammo = instance->ammo;
             return result;
         }
     }
@@ -416,9 +375,9 @@ namespace ConditionSystem
         return { a_weapon->GetFormID(), reinterpret_cast<std::uintptr_t>(a_stack), a_stack->extra };
     }
 
-    WeaponInstanceIdentity GetEquippedWeaponInstanceIdentity()
+    WeaponInstanceIdentity GetEquippedWeaponInstanceIdentity(std::uint32_t hand)
     {
-        const auto equipped = GetEquippedHeatWeapon();
+        const auto equipped = GetEquippedHeatWeapon(hand);
         return BuildWeaponInstanceIdentity(equipped.weapon, equipped.stack);
     }
 
@@ -468,14 +427,19 @@ namespace ConditionSystem
         return g_weaponFaultController.ClearFaultForWeapon(a_weapon);
     }
 
+    static MagazineState reloads[2];
+
     void ResetWeaponFaultState()
     {
+        for (auto& magazine : reloads) magazine = {};
+        BarrelHeat::ObserveOffhand(false);
+        ConditionUI::UpdateOffhand(false, -1.f, false, false);
         g_weaponFaultController.Reset();
     }
 
-    WeaponMechanism RollReloadFault()
+    WeaponMechanism RollReloadFault(std::uint32_t hand)
     {
-        const auto equipped = GetEquippedHeatWeapon();
+        const auto equipped = GetEquippedHeatWeapon(hand);
         if (!equipped.weapon || !equipped.stack) return WeaponMechanism::None;
         auto* extra = equipped.stack->extra.get();
         const auto profile = GetProfileForWeapon(equipped.weapon, extra);
@@ -499,6 +463,36 @@ namespace ConditionSystem
         return GetWeaponMechanism(equipped.weapon, equipped.ammo, &profile);
     }
 
+    // The secondary magazine can refill without a right-hand reload animation.
+    static void TrackDualReload(const WeaponInstanceIdentity& owner, std::uint32_t hand)
+    {
+        auto* player = RE::PlayerCharacter::GetSingleton();
+        auto& magazine = reloads[hand];
+        if (!owner.IsValid() || !player || !g_isGameRunning.load()) {
+            magazine = {};
+            return;
+        }
+        const auto count = player->GetCurrentAmmoCount(RE::BGSEquipIndex{hand});
+        if (magazine.Observe(owner, count) <= 0 || g_isUnjamming.load()) return;
+        if (g_mcmSettings.enableLogging.load())
+            REX::INFO("[CSF][DualReload] hand={} weapon={:08X} rounds={}", hand, owner.weaponFormID, count);
+        const auto fault = g_weaponFaultController.SnapshotFor(owner);
+        if (fault.IsWeaponJammed()) {
+            if (g_weaponFaultController.ClearFaultIfMatches(owner, fault.faultType, fault.faultRevision, hand == 1))
+                RE::SendHUDMessage::ShowHUDMessage("$CSF_UnjamSuccessAlt", nullptr, true, true);
+            return;
+        }
+        if (g_mcmSettings.iJammingPhase.load() != 1) return;
+        const auto mechanism = RollReloadFault(hand);
+        if (mechanism == WeaponMechanism::EnergyFault) {
+            if (g_weaponFaultController.StartEnergyFault(owner, g_mcmSettings.energyFaultDuration.load(), hand == 1))
+                RE::SendHUDMessage::ShowHUDMessage("$CSF_EnergyFault", "WPNPistol10mmFireDry", true, true);
+        } else if (mechanism == WeaponMechanism::BallisticJam && g_weaponFaultController.StartBallisticJam(owner, hand == 1)) {
+            if (g_mcmSettings.quickUnjam.load()) RE::SendHUDMessage::ShowHUDMessage("$CSF_ReloadJamFailed", "UIActionDeny", true, true);
+            else TriggerFullUnjam(player, hand);
+        }
+    }
+
     void UpdateWeaponHeat(bool a_force)
     {
         const auto now = std::chrono::steady_clock::now();
@@ -513,13 +507,30 @@ namespace ConditionSystem
         auto equipped = GetEquippedHeatWeapon();
         const auto currentIdentity = BuildWeaponInstanceIdentity(equipped.weapon, equipped.stack);
         TraceEquippedInstance(equipped, currentIdentity);
-        const auto currentID = currentIdentity.stackAddress;
+        const auto left = GetEquippedHeatWeapon(1);
+        const auto leftID = BuildWeaponInstanceIdentity(left.weapon, left.stack);
+        const bool dual = leftID.IsValid() && leftID != currentIdentity;
         SetActiveWeaponInstance(currentIdentity);
+        TrackDualReload(dual ? currentIdentity : WeaponInstanceIdentity{}, 0);
+        TrackDualReload(dual ? leftID : WeaponInstanceIdentity{}, 1);
+        bool leftManaged = false;
+        if (dual) {
+            const auto profile = GetProfileForWeapon(left.weapon, left.stack->extra.get());
+            leftManaged = GetWeaponMechanism(left.weapon, left.ammo, &profile) == WeaponMechanism::Overheat;
+        }
+        const bool thermal = leftManaged && g_mcmSettings.enableWeaponOverheat.load();
+        const auto off = dual ? g_weaponFaultController.SnapshotFor(leftID) : WeaponFaultSnapshot{};
+        if (!thermal && (off.weaponHeat > 0.f || off.IsOverheated()))
+            g_weaponFaultController.ResetHeatForWeapon(leftID);
+        BarrelHeat::ObserveOffhand(thermal && off.weaponHeat > 0.f);
+        ConditionUI::UpdateOffhand(dual, thermal ? off.weaponHeat : -1.f, thermal && off.IsOverheated(),
+            off.IsWeaponJammed() || off.IsEnergyFault());
+        const auto currentID = currentIdentity.stackAddress;
         const WeaponProfile profile = equipped.weapon
             ? GetProfileForWeapon(equipped.weapon, equipped.stack && equipped.stack->extra ? equipped.stack->extra.get() : nullptr)
             : WeaponProfile{};
         const bool managed = equipped.weapon && GetWeaponMechanism(equipped.weapon, equipped.ammo, &profile) == WeaponMechanism::Overheat;
-        FusionSettings::ObserveHeatWeapons(managed ? equipped.weapon : nullptr, nullptr);
+        FusionSettings::ObserveHeatWeapons(managed ? equipped.weapon : nullptr, leftManaged ? left.weapon : nullptr);
         static std::uintptr_t lastLoggedWeapon = 0;
         static std::uint32_t lastLoggedAmmo = 0;
         static bool lastManaged = false;
@@ -576,25 +587,28 @@ namespace ConditionSystem
         if (!a_actor || a_actor != RE::PlayerCharacter::GetSingleton() || !g_mcmSettings.enableWeaponOverheat.load()) return;
 
         auto equipped = GetEquippedHeatWeapon();
+        const bool left = firedStack && equipped.stack != firedStack;
+        if (left) equipped = GetEquippedHeatWeapon(1);
         if (!equipped.weapon || !equipped.stack || (firedStack && equipped.stack != firedStack)) return;
         const WeaponProfile profile = GetProfileForWeapon(
             equipped.weapon, equipped.stack->extra ? equipped.stack->extra.get() : nullptr);
         if (GetWeaponMechanism(equipped.weapon, equipped.ammo, &profile) != WeaponMechanism::Overheat) return;
         const auto currentIdentity = BuildWeaponInstanceIdentity(equipped.weapon, equipped.stack);
         UpdateWeaponHeat(true);
-        SetActiveWeaponInstance(currentIdentity);
-        const auto before = GetWeaponFaultSnapshot();
+        const auto before = g_weaponFaultController.SnapshotFor(currentIdentity);
         const auto params = FusionSettings::HeatConfig()->For(currentIdentity.weaponFormID);
-        const auto snapshot = g_weaponFaultController.RecordShot(currentIdentity, false, params,
+        const auto snapshot = g_weaponFaultController.RecordShot(currentIdentity, left, params,
             g_mcmSettings.overheatRecoveryThreshold.load(), HeatClock::now());
         if (!snapshot.IsCurrentHeatOwner()) return;
         if (g_mcmSettings.enableLogging.load())
             REX::INFO("[CSF][HandHeat] hand={} form={:08X} before={:.4f} after={:.4f} shot={} rate={} delay={}",
-                0, currentIdentity.weaponFormID, before.weaponHeat, snapshot.weaponHeat,
+                left ? 1 : 0, currentIdentity.weaponFormID, before.weaponHeat, snapshot.weaponHeat,
                 params.perShot, params.cooldownRate, params.cooldownDelay);
-        ConditionUI::UpdateHeat(snapshot.weaponHeat, snapshot.IsOverheated(), true);
+        if (left)
+            ConditionUI::UpdateOffhand(true, snapshot.weaponHeat, snapshot.IsOverheated(), false);
+        else
+            ConditionUI::UpdateHeat(snapshot.weaponHeat, snapshot.IsOverheated(), true);
         if (!before.IsOverheated() && snapshot.IsOverheated()) {
-            ConditionUI::UpdateHeat(1.0f, true, true);
             RE::SendHUDMessage::ShowHUDMessage("$CSF_Overheated", "WPNPistol10mmFireDry", true, true);
         }
     }
@@ -748,21 +762,10 @@ namespace ConditionSystem
     }
 
     float GetEquippedWeaponDurabilityPercent() {
-        auto player = RE::PlayerCharacter::GetSingleton();
-        if (!player || !player->inventoryList) return 1.0f;
-        for (auto& item : player->inventoryList->data) {
-            if (item.object && item.object->Is(RE::ENUM_FORM_ID::kWEAP)) {
-                for (auto stack = item.stackData.get(); stack; stack = stack->nextStack.get()) {
-                    if (stack->IsEquipped() && stack->extra) {
-                        auto healthExtra = stack->extra->GetByType<RE::ExtraHealth>();
-                        if (healthExtra) {
-                            return NormalizeCondition(item.object, healthExtra->health);
-                        }
-                    }
-                }
-            }
-        }
-        return 1.0f;
+        const auto equipped = GetEquippedHeatWeapon();
+        if (!equipped.stack || !equipped.stack->extra) return 1.0f;
+        const auto* health = equipped.stack->extra->GetByType<RE::ExtraHealth>();
+        return health ? NormalizeCondition(equipped.weapon, health->health) : 1.0f;
     }
 
     void QueuePlayerArmorRatingRefresh(bool a_force)

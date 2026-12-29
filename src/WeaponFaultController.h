@@ -52,6 +52,20 @@ namespace ConditionSystem
         }
     };
 
+    struct MagazineState
+    {
+        WeaponInstanceIdentity owner;
+        std::uint32_t rounds{};
+
+        int Observe(const WeaponInstanceIdentity& current, std::uint32_t count)
+        {
+            const int change = current.IsValid() && current == owner ? (count > rounds) - (count < rounds) : 0;
+            owner = current;
+            rounds = count;
+            return change;
+        }
+    };
+
     using HeatClock = std::chrono::steady_clock;
 
     struct HeatParameters
@@ -138,13 +152,13 @@ namespace ConditionSystem
         void Reset();
         void SetActiveWeapon(WeaponInstanceIdentity a_weapon);
 
-        [[nodiscard]] bool StartBallisticJam(WeaponInstanceIdentity a_owner);
-        [[nodiscard]] bool StartEnergyFault(WeaponInstanceIdentity a_owner, float a_duration);
+        [[nodiscard]] bool StartBallisticJam(WeaponInstanceIdentity a_owner, bool offhand = false);
+        [[nodiscard]] bool StartEnergyFault(WeaponInstanceIdentity a_owner, float a_duration, bool offhand = false);
         [[nodiscard]] bool ClearFaultForWeapon(WeaponInstanceIdentity a_owner);
         [[nodiscard]] bool ClearFaultIfMatches(
             WeaponInstanceIdentity a_owner,
             FaultType a_expectedType,
-            std::uint64_t a_expectedRevision);
+            std::uint64_t a_expectedRevision, bool offhand = false);
         [[nodiscard]] bool ClearCurrentFault();
 
         // Heat is a continuous state owned by a weapon instance. It has its

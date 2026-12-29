@@ -170,6 +170,58 @@ int main(int argc, char** argv)
             Require(!gun.CoolActive(a, 3.f, base, .15f, now + 3500ms).IsOverheated(), "Unlock after cooling");
             std::cout << "[PASS] Per-weapon heat, sustained fire, delayed cooling, hand and stack isolation\n";
         }
+        {
+            WeaponFaultController dual;
+            const WeaponInstanceIdentity right{0x4822, 1, 10}, left{0x4822, 2, 20};
+            dual.SetActiveWeapon(right);
+            dual.ApplyHeat(right, .6f, .15f);
+            dual.RecordShot(left, true, {1.f, 2.f, 0.f}, .15f, HeatClock::now());
+            Require(dual.SnapshotFor(left).IsOverheated() && dual.Snapshot().weaponHeat == .6f, "Separate hand heat");
+            dual.TickEnergyFault(.5f, WeaponHeatConfig{{.02f, 2.f, 0.f}, {}}, .15f, HeatClock::now() + std::chrono::seconds(1));
+            Require(!dual.SnapshotFor(left).IsOverheated(), "Offhand cooled");
+            Require(dual.StartBallisticJam(left, true) && dual.StartBallisticJam(right), "Separate hand jams");
+            const auto jam = dual.SnapshotFor(left);
+            Require(jam.IsWeaponJammed() && dual.Snapshot().IsWeaponJammed(), "Both jams retained");
+            Require(dual.ClearFaultIfMatches(left, jam.faultType, jam.faultRevision, true), "Clear offhand");
+            Require(!dual.SnapshotFor(left).IsWeaponJammed() && dual.Snapshot().IsWeaponJammed(), "Main jam retained");
+        }
+        {
+            WeaponFaultController dual;
+            const WeaponInstanceIdentity right{0x4822, 1, 10}, left{0x4822, 2, 20};
+            MagazineState mags[2];
+            Require(!mags[0].Observe(right, 8) && !mags[1].Observe(left, 8), "Equip establishes both baselines");
+            Require(!mags[0].Observe(right, 8) && mags[1].Observe(left, 7) < 0, "Only left fired");
+            Require(mags[0].Observe(right, 7) < 0 && mags[1].Observe(left, 8) > 0, "Right shot and left reload");
+            Require(!mags[1].Observe(right, 15), "Replacement is not a reload");
+            dual.SetActiveWeapon(right);
+            Require(dual.StartBallisticJam(right) && dual.StartEnergyFault(left, .5f, true), "Mixed hand faults");
+            const auto primary = dual.Snapshot();
+            Require(primary.IsWeaponJammed() && dual.SnapshotFor(left).IsEnergyFault(), "Energy fault only on left");
+            dual.TickEnergyFault(.6f, WeaponHeatConfig{}, .15f, HeatClock::now());
+            Require(!dual.SnapshotFor(left).IsEnergyFault() && dual.Snapshot().IsWeaponJammed(), "Left expiry isolated");
+            Require(dual.StartBallisticJam(left, true), "Left jam");
+            const auto old = dual.SnapshotFor(left);
+            Require(!dual.StartEnergyFault(left, 1.f, true) && dual.Snapshot().currentWeapon == right,
+                "Rejected left fault keeps active owner");
+            Require(dual.ClearFaultForWeapon(left) && dual.StartBallisticJam(left, true), "New left jam");
+            Require(!dual.ClearFaultIfMatches(left, old.faultType, old.faultRevision, true), "Stale left unjam rejected");
+            Require(dual.ClearFaultIfMatches(right, primary.faultType, primary.faultRevision) &&
+                dual.SnapshotFor(left).IsWeaponJammed(), "Right unjam leaves left jam");
+            dual.SetActiveWeapon(left);
+            const auto jam = dual.Snapshot();
+            Require(jam.IsWeaponJammed() && !dual.ClearFaultIfMatches(left, jam.faultType, jam.faultRevision, true),
+                "Left unjam cancelled after hand swap");
+            dual.Reset();
+            dual.SetActiveWeapon(right);
+            dual.ApplyHeat(right, .7f, .15f);
+            dual.RecordShot(left, true, {1.f, .3f, .5f}, .15f, HeatClock::now());
+            Require(dual.SnapshotFor(left).IsOverheated() && !dual.SnapshotFor(right).IsOverheated(),
+                "Only the overheated instance takes extra wear");
+            dual.ResetHeatForWeapon(left);
+            Require(dual.SnapshotFor(left).weaponHeat == 0.f && !dual.SnapshotFor(left).IsOverheated() &&
+                dual.Snapshot().weaponHeat == .7f, "Offhand reset leaves active heat intact");
+            std::cout << "[PASS] Dual magazines, mixed faults, stale unjam and independent heat reset\n";
+        }
         using Phase = Math::ArmorWearPhase;
         // Reproduce the original branch order before exercising the production
         // selector. The legacy defaults cannot reach Normal at any ratio.

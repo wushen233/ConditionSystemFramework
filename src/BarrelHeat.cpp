@@ -50,7 +50,7 @@ namespace ConditionSystem::BarrelHeat
             return fallback;
         }
         std::atomic_uint modes{ glow | haze };
-        std::atomic_bool pending{}, attached{};
+        std::atomic_bool offhandHot{}, pending{}, attached{};
         std::atomic_uint generation{};
 
         RE::ShadowSceneNode* Scene()
@@ -60,20 +60,23 @@ namespace ConditionSystem::BarrelHeat
         }
 
         RE::NiNode* WeaponRoot(RE::PlayerCharacter& player, const RE::BGSObjectInstance& gun,
-            bool first)
+            bool first, unsigned hand)
         {
             auto* biped = first && player.firstPersonBipedAnim ?
                 player.firstPersonBipedAnim.get() : player.GetBiped(first).get();
             if (biped) {
-                for (auto i = std::to_underlying(RE::BIPED_OBJECT::kWeaponHand);
-                    i <= std::to_underlying(RE::BIPED_OBJECT::kWeaponGun); ++i) {
+                // Fusion Framework places the offhand clone on WeaponLeft (shield slot), even for twin pistols.
+                const auto start = hand ? RE::BIPED_OBJECT::kShield : RE::BIPED_OBJECT::kWeaponHand;
+                const auto end = hand ? RE::BIPED_OBJECT::kShield : RE::BIPED_OBJECT::kWeaponGun;
+                for (auto i = std::to_underlying(start); i <= std::to_underlying(end); ++i) {
                     const auto& slot = biped->object[i];
                     if (slot.parent.object != gun.object || !slot.partClone) continue;
                     if (slot.parent.instanceData && gun.instanceData && slot.parent.instanceData.get() != gun.instanceData.get()) continue;
                     if (auto* root = slot.partClone->IsNode()) return root;
                 }
             }
-            // The first-person biped can omit its gun clone.
+            // The first-person biped can omit its gun clone. Never assign this fallback to the other hand.
+            if (hand) return nullptr;
             RE::NiAVObject* tree = first ? player.firstPerson3D.get() : player.Get3D();
             if (!tree) return nullptr;
             static const RE::BSFixedString weapon("WEAPON");
@@ -462,13 +465,14 @@ namespace ConditionSystem::BarrelHeat
             }
         };
 
-        Emitter emitter;
+        std::array<Emitter, 2> emitters;
         Clock::time_point nextCheck{};
 
         void Refresh(RE::PlayerCharacter& player, unsigned hand, bool first, unsigned mask)
         {
-            auto& fx = emitter;
-            auto id = GetEquippedWeaponInstanceIdentity();
+            auto& fx = emitters[hand];
+            if (hand && !offhandHot.load()) return fx.Clear();
+            auto id = GetEquippedWeaponInstanceIdentity(hand);
             if (!id.IsValid()) return fx.Clear();
             const auto state = g_weaponFaultController.SnapshotFor(id);
             const auto heat = state.weaponHeat;
@@ -489,7 +493,7 @@ namespace ConditionSystem::BarrelHeat
             RE::BGSObjectInstance gun{ nullptr, nullptr };
             player.GetEquippedItem(&gun, RE::BGSEquipIndex{ hand });
             if (!gun.object || gun.object->GetFormID() != id.weaponFormID) return fx.Clear();
-            auto* root = WeaponRoot(player, gun, first);
+            auto* root = WeaponRoot(player, gun, first, hand);
             auto* muzzle = root ? FindMuzzle(*root, profile->muzzleNodes) : nullptr;
             // A missing biped clone can leave only the entire first-person skeleton. Never scan it.
             const bool scoped = root && root != player.firstPerson3D.get() && root != player.Get3D();
@@ -497,14 +501,14 @@ namespace ConditionSystem::BarrelHeat
             auto* anchor = muzzle;
             if (!anchor && material && scoped && !root->GetObjectByName(RE::BSFixedString("AddOnNode159")))
                 anchor = root;
-            if (!anchor) {
+            if (!anchor || (hand && emitters[0].source.get() == anchor)) {
                 static std::array<std::uint32_t, 4> reported{};
                 auto& last = reported[hand * 2 + first];
                 if (last != id.weaponFormID) {
                     last = id.weaponFormID;
                     REX::INFO("[CSF][BarrelHeat] skipped weapon={:08X} view={}P hand={} reason={}",
                         id.weaponFormID, first ? 1 : 3, hand, !root ? "no weapon model" :
-                        root->GetObjectByName(RE::BSFixedString("AddOnNode159")) ?
+                        anchor ? "shared muzzle" : root->GetObjectByName(RE::BSFixedString("AddOnNode159")) ?
                         "native heat effect" : "no muzzle node");
                 }
                 return fx.Clear();
@@ -535,15 +539,16 @@ namespace ConditionSystem::BarrelHeat
             }
             const auto now = Clock::now();
             const bool first = !player->Is3rdPersonVisible();
-            if (now >= nextCheck || (emitter.weapon && (emitter.first != first || emitter.flags != mask ||
-                emitter.Detached() || emitter.scene != Scene()))) {
-                Refresh(*player, 0, first, mask);
+            if (now >= nextCheck || std::ranges::any_of(emitters, [&](const Emitter& fx) {
+                return fx.weapon && (fx.first != first || fx.flags != mask || fx.Detached() || fx.scene != Scene());
+            })) {
+                for (unsigned hand = 0; hand < emitters.size(); ++hand) Refresh(*player, hand, first, mask);
                 nextCheck = now + std::chrono::milliseconds(50);
-                attached.store(emitter.weapon != nullptr);
+                attached.store(emitters[0].weapon || emitters[1].weapon);
             }
             static const auto start = now;
             const float t = std::chrono::duration<float>(now - start).count();
-            if (emitter.holder) emitter.Animate(t);
+            for (auto& fx : emitters) if (fx.holder) fx.Animate(t);
         }
     }
 
@@ -588,10 +593,11 @@ namespace ConditionSystem::BarrelHeat
         REX::INFO("[CSF][BarrelMaterial] enabled={} light={} haze={} autoMeshes={}", material, light, refraction, automatic);
     }
 
+    void ObserveOffhand(bool hot) { offhandHot.store(hot); }
 
     void RequestFrame()
     {
-        if (!attached.load() && (!modes.load() || !(g_weaponHeat.load() > 0.f))) return;
+        if (!attached.load() && (!modes.load() || (!offhandHot.load() && !(g_weaponHeat.load() > 0.f)))) return;
         auto* tasks = F4SE::GetTaskInterface();
         if (!tasks || pending.exchange(true)) return;
         const auto epoch = generation.load();
@@ -606,7 +612,7 @@ namespace ConditionSystem::BarrelHeat
     {
         ++generation;
         pending.store(false);
-        emitter.Clear();
+        for (auto& fx : emitters) fx.Clear();
         attached.store(false);
         nextCheck = {};
     }

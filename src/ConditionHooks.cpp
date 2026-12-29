@@ -242,37 +242,30 @@ namespace ConditionSystem::Hooks
                                 }
                             }
 
-                            // ✅ 核心修改：排障逻辑 (彻底删除了 weaponIdle，恢复无缝静默拦截)
-                            if (userEvent == "PrimaryAttack" && ConditionSystem::IsCurrentWeaponEnergyFault()) {
-                                buttonEvent->value = 0.0f;
-                                continue;
-                            }
-                            if (userEvent == "PrimaryAttack" && ConditionSystem::IsCurrentWeaponJammed()) {
-                                if (buttonEvent->value > 0.0f && buttonEvent->heldDownSecs == 0.0f && !ConditionSystem::g_isUnjamming.load()) {
-
-                                    if (ConditionSystem::g_mcmSettings.enableLogging.load()) {
-                                        REX::INFO("[DEBUG] 触发排障！模式: {}", ConditionSystem::g_mcmSettings.quickUnjam.load() ? "快速" : "完整");
-                                    }
-
-                                    if (ConditionSystem::g_mcmSettings.quickUnjam.load()) {
-                                        // 快速排障逻辑
-                                        const bool energyFault = ConditionSystem::IsCurrentWeaponEnergyFault();
-                                        ConditionSystem::ClearCurrentWeaponFault();
-                                        ConditionSystem::ConditionUI::ShowUnjammingUI(false);
-                                        RE::SendHUDMessage::ShowHUDMessage(
-                                            energyFault ? "$CSF_EnergyUnjamSuccess" : "$CSF_QuickUnjamSuccess",
-                                            "WPNPistol10mmFireDry", true, true);
-                                    }
-                                    else {
-                                        // 完整排障逻辑 (调用外部统一接口)
-                                        if (ConditionSystem::g_mcmSettings.enableLogging.load()) {
-                                            REX::INFO("[DEBUG] 执行开火键手动完整排障流程...");
-                                        }
-                                        ConditionSystem::TriggerFullUnjam(static_cast<RE::Actor*>(player));
+                            if (userEvent == "PrimaryAttack" || userEvent == "SecondaryAttack") {
+                                using namespace ConditionSystem;
+                                const auto off = GetEquippedWeaponInstanceIdentity(1);
+                                // B21 maps the primary mouse button to the left pistol while dual wielding.
+                                const auto main = GetEquippedWeaponInstanceIdentity();
+                                const bool dual = off.IsValid() && off != main;
+                                if (!dual && userEvent == "SecondaryAttack") continue;
+                                const bool left = dual && userEvent == "PrimaryAttack";
+                                const auto& owner = left ? off : main;
+                                const auto fault = g_weaponFaultController.SnapshotFor(owner);
+                                if (!fault.IsWeaponJammed() && !fault.IsEnergyFault()) continue;
+                                if (g_mcmSettings.enableLogging.load() && buttonEvent->QJustPressed())
+                                    REX::INFO("[CSF][HandFault] blocked hand={} form={:08X}", left ? 1 : 0, owner.weaponFormID);
+                                if (fault.IsWeaponJammed() && buttonEvent->value > 0.f &&
+                                    buttonEvent->heldDownSecs == 0.f && !g_isUnjamming.load()) {
+                                    if (g_mcmSettings.quickUnjam.load()) {
+                                        if (g_weaponFaultController.ClearFaultIfMatches(owner, fault.faultType, fault.faultRevision, left))
+                                            RE::SendHUDMessage::ShowHUDMessage("$CSF_QuickUnjamSuccess", "WPNPistol10mmFireDry", true, true);
+                                    } else {
+                                        TriggerFullUnjam(static_cast<RE::Actor*>(player), left ? 1 : 0);
                                     }
                                 }
-                                // 💡 就是这行代码：静默吞掉开火信号！不会有任何动画抽搐，枪就是开不了火！
-                                buttonEvent->value = 0.0f;
+                                buttonEvent->value = 0.f;
+                                buttonEvent->strUserEvent = RE::BSFixedString{};
                             }
                         }
                     }

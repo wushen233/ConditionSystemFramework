@@ -299,8 +299,6 @@ namespace ConditionSystem
                         if (isDefaultEngineHealth) {
                             WakeUpAndRandomizeSingleStack(weap, stack, false, a_actor);
                         }
-
-                        return;
                     }
                 }
             }

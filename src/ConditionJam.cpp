@@ -22,6 +22,7 @@ namespace ConditionSystem
             Clock::time_point last;
             unsigned ticks{};
             float maxGap{};
+            std::uint32_t hand{};
         };
 
         std::mutex unjamMutex;
@@ -47,18 +48,19 @@ namespace ConditionSystem
         EndLocked("session_reset", false);
     }
 
-    void TriggerFullUnjam(RE::Actor* actor)
+    void TriggerFullUnjam(RE::Actor* actor, std::uint32_t hand)
     {
         if (!actor || actor != RE::PlayerCharacter::GetSingleton()) return;
         FaultType type;
         {
             std::lock_guard lock(unjamMutex);
             if (operation || !g_isGameRunning.load()) return;
-            const auto fault = GetWeaponFaultSnapshot();
+            const auto fault = g_weaponFaultController.SnapshotFor(GetEquippedWeaponInstanceIdentity(hand));
             if (!fault.IsWeaponJammed() && !fault.IsEnergyFault()) return;
             type = fault.faultType;
             const float duration = UnjamDuration(g_mcmSettings.fullUnjamDuration.load());
             operation.emplace(FullUnjamOperation{fault.faultOwner, type, fault.faultRevision, {duration}, Clock::now()});
+            operation->hand = hand;
             g_unjamProgress.store(0.0f);
             g_isUnjamming.store(true);
             ConditionUI::ShowUnjammingUI(true);
@@ -74,7 +76,6 @@ namespace ConditionSystem
     void UpdateFullUnjam(bool paused)
     {
         if (!g_isUnjamming.load()) return;
-        const auto equipped = paused ? WeaponInstanceIdentity{} : GetEquippedWeaponInstanceIdentity();
         std::unique_lock lock(unjamMutex);
         if (!operation) return;
         auto& op = *operation;
@@ -86,8 +87,8 @@ namespace ConditionSystem
             ConditionUI::ShowUnjammingUI(false);
             return;
         }
-        if (equipped != op.owner) return EndLocked("switch", false);
-        const auto fault = GetWeaponFaultSnapshot();
+        if (GetEquippedWeaponInstanceIdentity(op.hand) != op.owner) return EndLocked("switch", false);
+        const auto fault = g_weaponFaultController.SnapshotFor(op.owner);
         if (fault.faultOwner != op.owner || fault.faultType != op.type || fault.faultRevision != op.revision)
             return EndLocked("fault_changed", false);
 
@@ -98,7 +99,7 @@ namespace ConditionSystem
         g_unjamProgress.store(progress);
         if (progress < 1.0f) return;
         const auto type = op.type;
-        const bool cleared = g_weaponFaultController.ClearFaultIfMatches(op.owner, type, op.revision);
+        const bool cleared = g_weaponFaultController.ClearFaultIfMatches(op.owner, type, op.revision, op.hand == 1);
         EndLocked(cleared ? "complete" : "fault_changed", cleared);
         lock.unlock();
         if (cleared)
