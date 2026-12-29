@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "ConditionCore.h"
 #include "ClassificationManager.h"
+#include "BarrelHeat.h"
 #include "ProfileManager.h"
 #include "DurabilityProfiles.h"
 #include "ConditionMath.h"
@@ -734,6 +735,7 @@ namespace ConditionSystem {
         g_damageFormula = DamageFormulaConfig();
 
         auto baseDir = std::filesystem::path("Data\\F4SE\\Plugins\\ConditionSystemFramework");
+        BarrelHeat::LoadVisuals(baseDir / "HeatVisuals");
         const auto consumptionDir = baseDir / "Durability" / "Consumption";
         const auto repairDir = baseDir / "Repair";
         const auto lootDir = baseDir / "Loot";

@@ -30,8 +30,13 @@ fEnergyFaultChanceMultiplier = 0.500000
 fEnergyReloadFaultChanceMultiplier = 0.250000
 fEnergyFaultDuration = 0.800000
 bEnableWeaponOverheat = true
+bBarrelGlow = true
+bBarrelIncandescence = true
+bAutoDetectHeatMeshes = true
+bMuzzleHeatHaze = true
 fOverheatHeatPerShot = 0.020000
 fOverheatCooldownRate = 0.300000
+fOverheatCooldownDelay = 0.500000
 fOverheatRecoveryThreshold = 0.150000
 fOverheatWearMultiplier = 2.000000
 bNpcWear = false
@@ -94,8 +99,13 @@ constexpr Option options[] = {
     {"Mechanics", "fEnergyReloadFaultChanceMultiplier", "$CSF_MCM_SectionEnergyFault", "$CSF_MCM_EnergyReloadFaultMultiplier", "$CSF_MCM_EnergyReloadFaultMultiplierHelp", "", "", 0.0, 5.0, 0.05},
     {"Mechanics", "fEnergyFaultDuration", "$CSF_MCM_SectionEnergyFault", "$CSF_MCM_EnergyFaultDuration", "$CSF_MCM_EnergyFaultDurationHelp", "", "", 0.1, 5.0, 0.1},
     {"Mechanics", "bEnableWeaponOverheat", "$CSF_MCM_SectionOverheat", "$CSF_MCM_EnableWeaponOverheat", "$CSF_MCM_EnableWeaponOverheatHelp", "", "", 0, 1, 1},
+    {"Mechanics", "bBarrelGlow", "$CSF_MCM_SectionOverheat", "$CSF_BarrelGlow", "$CSF_BarrelGlowHelp", "", "", 0, 1, 1},
+    {"Mechanics", "bBarrelIncandescence", "$CSF_MCM_SectionOverheat", "$CSF_BarrelIncandescence", "$CSF_BarrelIncandescenceHelp", "", "", 0, 1, 1},
+    {"Mechanics", "bAutoDetectHeatMeshes", "$CSF_MCM_SectionOverheat", "$CSF_AutoDetectHeatMeshes", "$CSF_AutoDetectHeatMeshesHelp", "", "", 0, 1, 1},
+    {"Mechanics", "bMuzzleHeatHaze", "$CSF_MCM_SectionOverheat", "$CSF_MuzzleHeatHaze", "$CSF_MuzzleHeatHazeHelp", "", "", 0, 1, 1},
     {"Mechanics", "fOverheatHeatPerShot", "$CSF_MCM_SectionOverheat", "$CSF_MCM_OverheatHeatPerShot", "$CSF_MCM_OverheatHeatPerShotHelp", "", "", 0.0, 0.1, 0.005},
     {"Mechanics", "fOverheatCooldownRate", "$CSF_MCM_SectionOverheat", "$CSF_MCM_OverheatCooldownRate", "$CSF_MCM_OverheatCooldownRateHelp", "", "", 0.0, 2.0, 0.05},
+    {"Mechanics", "fOverheatCooldownDelay", "$CSF_MCM_SectionOverheat", "$CSF_HeatDelay", "$CSF_HeatDelayHelp", "", "", 0.0, 10.0, 0.05},
     {"Mechanics", "fOverheatRecoveryThreshold", "$CSF_MCM_SectionOverheat", "$CSF_MCM_OverheatRecoveryThreshold", "$CSF_MCM_OverheatRecoveryThresholdHelp", "", "", 0.0, 0.5, 0.05},
     {"Mechanics", "fOverheatWearMultiplier", "$CSF_MCM_SectionOverheat", "$CSF_MCM_OverheatWearMultiplier", "$CSF_MCM_OverheatWearMultiplierHelp", "", "", 1.0, 10.0, 0.1},
     {"Mechanics", "fJuryRepairCap", "$CSF_MCM_SectionRepair", "$CSF_MCM_JuryRepairCap", "$CSF_MCM_JuryRepairCapHelp", "", "", 0.5, 2.0, 0.05},

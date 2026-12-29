@@ -1,0 +1,7 @@
+{
+    "schemaVersion": 1,
+    "profiles": [
+        {"name":"Automatic", "priority":1, "formIDs":["Example.esp|4321"], "autoDetect":true, "lightScale":0.5},
+        {"name":"Ambiguous", "formIDs":["Example.esp|4322"], "autoDetect":true, "meshes":[]}
+    ]
+}

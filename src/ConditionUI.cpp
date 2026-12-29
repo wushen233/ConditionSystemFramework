@@ -1,4 +1,5 @@
 #include "pch.h"
+#include "BarrelHeat.h"
 #include "UnjamLifecycle.h"
 #include "ConditionUI.h"
 #include "Translation.h"
@@ -233,8 +234,6 @@ namespace ConditionSystem {
         float fEnergyReloadFaultChanceMultiplier = GET_FLOAT("Mechanics", "fEnergyReloadFaultChanceMultiplier", 0.25f);
         float fEnergyFaultDuration = GET_FLOAT("Mechanics", "fEnergyFaultDuration", 0.80f);
         bool bEnableWeaponOverheat = GET_BOOL("Mechanics", "bEnableWeaponOverheat", 1);
-        float fOverheatHeatPerShot = GET_FLOAT("Mechanics", "fOverheatHeatPerShot", 0.02f);
-        float fOverheatCooldownRate = GET_FLOAT("Mechanics", "fOverheatCooldownRate", 0.30f);
         float fOverheatRecoveryThreshold = GET_FLOAT("Mechanics", "fOverheatRecoveryThreshold", 0.15f);
         float fOverheatWearMultiplier = GET_FLOAT("Mechanics", "fOverheatWearMultiplier", 2.0f);
         float fWeaponWearMultiplier = GET_FLOAT("Mechanics", "fWeaponWearMultiplier", 1.0f);
@@ -311,8 +310,6 @@ namespace ConditionSystem {
         fEnergyFaultChanceMultiplier = clampIniFloat(fEnergyFaultChanceMultiplier, 0.50f, 0.0f, 5.0f, "fEnergyFaultChanceMultiplier");
         fEnergyReloadFaultChanceMultiplier = clampIniFloat(fEnergyReloadFaultChanceMultiplier, 0.25f, 0.0f, 5.0f, "fEnergyReloadFaultChanceMultiplier");
         fEnergyFaultDuration = clampIniFloat(fEnergyFaultDuration, 0.80f, 0.1f, 5.0f, "fEnergyFaultDuration");
-        fOverheatHeatPerShot = clampIniFloat(fOverheatHeatPerShot, 0.02f, 0.0f, 1.0f, "fOverheatHeatPerShot");
-        fOverheatCooldownRate = clampIniFloat(fOverheatCooldownRate, 0.30f, 0.0f, 5.0f, "fOverheatCooldownRate");
         fOverheatRecoveryThreshold = clampIniFloat(fOverheatRecoveryThreshold, 0.15f, 0.0f, 1.0f, "fOverheatRecoveryThreshold");
         fOverheatWearMultiplier = clampIniFloat(fOverheatWearMultiplier, 2.0f, 1.0f, 10.0f, "fOverheatWearMultiplier");
         fWeaponWearMultiplier = clampIniFloat(fWeaponWearMultiplier, 1.0f, 0.0f, 5.0f, "fWeaponWearMultiplier");
@@ -347,8 +344,10 @@ namespace ConditionSystem {
         ConditionSystem::g_mcmSettings.energyReloadFaultChanceMultiplier.store(fEnergyReloadFaultChanceMultiplier);
         ConditionSystem::g_mcmSettings.energyFaultDuration.store(fEnergyFaultDuration);
         ConditionSystem::g_mcmSettings.enableWeaponOverheat.store(bEnableWeaponOverheat);
-        ConditionSystem::g_mcmSettings.overheatHeatPerShot.store(fOverheatHeatPerShot);
-        ConditionSystem::g_mcmSettings.overheatCooldownRate.store(fOverheatCooldownRate);
+        ConditionSystem::BarrelHeat::Configure(config->GetBool("Mechanics", "bBarrelGlow", true),
+            config->GetBool("Mechanics", "bMuzzleHeatHaze", true),
+            config->GetBool("Mechanics", "bBarrelIncandescence", true),
+            config->GetBool("Mechanics", "bAutoDetectHeatMeshes", true));
         ConditionSystem::g_mcmSettings.overheatRecoveryThreshold.store(fOverheatRecoveryThreshold);
         ConditionSystem::g_mcmSettings.overheatWearMultiplier.store(fOverheatWearMultiplier);
         ConditionSystem::g_mcmSettings.weaponWearMultiplier.store(fWeaponWearMultiplier);

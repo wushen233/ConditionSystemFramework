@@ -1,0 +1,16 @@
+{
+    "schemaVersion": 1,
+    "profiles": [
+        {
+            "name": "RU556",
+            "priority": 0,
+            "formIDs": ["RU556.esp|0x00000F99"],
+            "meshes": ["BarrelTube:0", "BarrelMuzzle:0", "BarrelFlash:0", "Muzzle:0"],
+            "muzzleNodes": ["ProjectileNode"],
+            "emissionStart": 0.06,
+            "emissionScale": 1.0,
+            "lightScale": 1.0,
+            "hazeScale": 1.0
+        }
+    ]
+}

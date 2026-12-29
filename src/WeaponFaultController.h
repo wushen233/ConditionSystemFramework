@@ -1,6 +1,8 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
+#include <unordered_map>
 #include <mutex>
 #include <vector>
 #if !defined(CSF_FAULT_CONTROLLER_REGRESSION)
@@ -50,6 +52,27 @@ namespace ConditionSystem
         }
     };
 
+    using HeatClock = std::chrono::steady_clock;
+
+    struct HeatParameters
+    {
+        float perShot{0.02f};
+        float cooldownRate{0.30f};
+        float cooldownDelay{0.50f};
+    };
+
+    struct WeaponHeatConfig
+    {
+        HeatParameters defaults;
+        std::unordered_map<std::uint32_t, HeatParameters> weapons;
+
+        [[nodiscard]] const HeatParameters& For(std::uint32_t form) const
+        {
+            const auto it = weapons.find(form);
+            return it == weapons.end() ? defaults : it->second;
+        }
+    };
+
     struct WeaponFaultSnapshot
     {
         WeaponInstanceIdentity currentWeapon{};
@@ -59,6 +82,7 @@ namespace ConditionSystem
         std::uint64_t faultRevision{ 0 };
         float energyFaultRemaining{ 0.0f };
         float weaponHeat{ 0.0f };
+        HeatClock::time_point lastShot{};
 
         [[nodiscard]] bool IsCurrentFaultOwner() const noexcept
         {
@@ -106,6 +130,7 @@ namespace ConditionSystem
     {
     public:
         [[nodiscard]] WeaponFaultSnapshot Snapshot() const;
+        [[nodiscard]] WeaponFaultSnapshot SnapshotFor(const WeaponInstanceIdentity& owner) const;
 
         static constexpr std::size_t kSaveLimit = 65;
         [[nodiscard]] std::vector<WeaponFaultSnapshot> PersistentStates() const;
@@ -126,7 +151,12 @@ namespace ConditionSystem
         // own lifecycle, but can promote/demote the visible Overheat fault.
         WeaponFaultSnapshot ResetHeatForWeapon(WeaponInstanceIdentity a_owner);
         WeaponFaultSnapshot ApplyHeat(WeaponInstanceIdentity a_owner, float a_heat, float a_recoveryThreshold);
-        WeaponFaultSnapshot TickEnergyFault(float a_deltaSeconds, float cooldownRate, float recoveryThreshold);
+        WeaponFaultSnapshot RecordShot(WeaponInstanceIdentity owner, bool offhand, const HeatParameters& params,
+            float threshold, HeatClock::time_point now);
+        WeaponFaultSnapshot CoolActive(WeaponInstanceIdentity owner, float elapsed, const HeatParameters& params,
+            float threshold, HeatClock::time_point now);
+        WeaponFaultSnapshot TickEnergyFault(float elapsed, const WeaponHeatConfig& config,
+            float recoveryThreshold, HeatClock::time_point now);
 
     private:
         [[nodiscard]] std::uint64_t AllocateFaultRevisionLocked() noexcept;
@@ -137,6 +167,8 @@ namespace ConditionSystem
         void ActivateLocked(const WeaponInstanceIdentity& owner);
         void RestoreOverheatIfNeededLocked(WeaponFaultSnapshot& state);
         void AdvanceEnergyLocked(WeaponFaultSnapshot& state, float elapsed);
+        void CoolLocked(WeaponFaultSnapshot& state, float elapsed, const HeatParameters& params,
+            float threshold, HeatClock::time_point now);
         void SetHeatLocked(WeaponFaultSnapshot& state, float heat, float threshold);
         static constexpr std::size_t kInactiveLimit = kSaveLimit - 1;
         std::vector<WeaponFaultSnapshot> _inactive;

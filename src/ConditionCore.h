@@ -58,8 +58,6 @@ namespace ConditionSystem
         std::atomic<float> energyReloadFaultChanceMultiplier{ 0.25f };
         std::atomic<float> energyFaultDuration{ 0.80f };
         std::atomic<bool> enableWeaponOverheat{ true };
-        std::atomic<float> overheatHeatPerShot{ 0.02f };
-        std::atomic<float> overheatCooldownRate{ 0.30f };
         std::atomic<float> overheatRecoveryThreshold{ 0.15f };
         std::atomic<float> overheatWearMultiplier{ 2.0f };
         std::atomic<float> weaponWearMultiplier{ 1.0f };

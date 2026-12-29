@@ -1,4 +1,5 @@
 #include "pch.h"
+#include "BarrelHeat.h"
 #include "ConditionCore.h"
 #include "ConditionUI.h"
 #include "FusionSettings.h"
@@ -118,6 +119,11 @@ void OnF4SEMessage(F4SE::MessagingInterface::Message* a_msg) {
 
     REX::INFO("[CSF-BootDiag] Message begin: {} ({})", F4SEMessageName(a_msg->type), a_msg->type);
 
+    if (a_msg->type == F4SE::MessagingInterface::kPreLoadGame ||
+        a_msg->type == F4SE::MessagingInterface::kNewGame ||
+        (a_msg->type == F4SE::MessagingInterface::kGameDataReady && !a_msg->data)) {
+        ConditionSystem::BarrelHeat::Reset();
+    }
     if (a_msg->type == F4SE::MessagingInterface::kPostLoad) {
         ConditionSystem::OARIntegration::TryRegister();
     }

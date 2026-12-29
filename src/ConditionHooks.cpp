@@ -1,4 +1,5 @@
 #include "pch.h"
+#include "BarrelHeat.h"
 #include "ConditionMath.h"
 #include "Repair/VendorRepair.h"
 
@@ -168,6 +169,7 @@ namespace ConditionSystem::Hooks
     static void PerformInputProcessing_Hook(RE::BSInputEventReceiver* a_this, const RE::InputEvent* a_queueHead) {
         ConditionSystem::UpdateEnergyFault();
         ConditionSystem::UpdateWeaponHeat();
+        ConditionSystem::BarrelHeat::RequestFrame();
         // 1. VATS 限制层动态管理
         if (ConditionSystem::IsCurrentWeaponJammed()) {
             if (!g_jamVatsLayer) {

@@ -88,6 +88,35 @@ namespace ConditionSystem
 #endif
     }
 
+    WeaponFaultSnapshot WeaponFaultController::SnapshotFor(const WeaponInstanceIdentity& owner) const
+    {
+        std::lock_guard lock(_mutex);
+        if (!owner.IsValid()) return {};
+        if (_state.currentWeapon == owner) return MakeVisibleSnapshot(_state);
+        for (const auto& state : _inactive)
+            if (state.currentWeapon == owner) return MakeVisibleSnapshot(state);
+        WeaponFaultSnapshot empty{};
+        empty.currentWeapon = owner;
+        return empty;
+    }
+
+    WeaponFaultSnapshot WeaponFaultController::RecordShot(WeaponInstanceIdentity owner, bool offhand,
+        const HeatParameters& params, float threshold, HeatClock::time_point now)
+    {
+        std::lock_guard lock(_mutex);
+        if (!owner.IsValid() || (!offhand && _state.currentWeapon != owner)) return {};
+        const auto primary = _state.currentWeapon;
+        if (offhand) ActivateLocked(owner);
+        const float heat = _state.weaponHeat;
+        const float gain = params.perShot * (1.0f - 0.35f * heat);
+        SetHeatLocked(_state, heat + gain, threshold);
+        if (_state.weaponHeat > 0.0f) _state.lastShot = now;
+        const auto result = MakeVisibleSnapshot(_state);
+        if (offhand) ActivateLocked(primary);
+        PublishTransitionLocked(__func__);
+        return result;
+    }
+
     void WeaponFaultController::ActivateLocked(const WeaponInstanceIdentity& owner)
     {
         if (_state.currentWeapon == owner && _state.currentWeapon.stackAddress == owner.stackAddress) return;
@@ -139,6 +168,7 @@ namespace ConditionSystem
         for (auto state : states) {
             const auto& owner = state.currentWeapon;
             if (!owner.IsValid() || !HasState(state)) continue;
+            state.lastShot = {};
             state.heatOwner = owner;
             state.faultOwner = state.faultType == FaultType::None ? WeaponInstanceIdentity{} : owner;
             state.faultRevision = state.faultType == FaultType::None ? 0 : AllocateFaultRevisionLocked();
@@ -271,6 +301,7 @@ namespace ConditionSystem
         std::lock_guard lock(_mutex);
         if (_state.currentWeapon == a_owner) {
             _state.weaponHeat = 0.0f;
+            _state.lastShot = {};
             if (_state.faultType == FaultType::Overheat) RestoreOverheatIfNeededLocked(_state);
         }
         PublishTransitionLocked(__func__);
@@ -280,6 +311,7 @@ namespace ConditionSystem
     void WeaponFaultController::SetHeatLocked(WeaponFaultSnapshot& state, float heat, float threshold)
     {
         state.weaponHeat = std::clamp(heat, 0.0f, 1.0f);
+        if (state.weaponHeat == 0.0f) state.lastShot = {};
         if (state.faultType == FaultType::Overheat && state.weaponHeat <= std::clamp(threshold, 0.0f, 1.0f)) {
             state.faultOwner = {};
             state.faultType = FaultType::None;
@@ -298,6 +330,29 @@ namespace ConditionSystem
         return MakeVisibleSnapshot(_state);
     }
 
+    void WeaponFaultController::CoolLocked(WeaponFaultSnapshot& state, float elapsed, const HeatParameters& params,
+        float threshold, HeatClock::time_point now)
+    {
+        if (state.weaponHeat <= 0.0f) return;
+        // A tick can straddle the end of the delay. Only charge the portion after it.
+        if (state.lastShot != HeatClock::time_point{}) {
+            const float idle = std::chrono::duration<float>(now - state.lastShot).count();
+            elapsed = std::min(elapsed, idle - params.cooldownDelay);
+        }
+        if (elapsed > 0.0f)
+            SetHeatLocked(state, state.weaponHeat - elapsed * params.cooldownRate, threshold);
+    }
+
+    WeaponFaultSnapshot WeaponFaultController::CoolActive(WeaponInstanceIdentity owner, float elapsed,
+        const HeatParameters& params, float threshold, HeatClock::time_point now)
+    {
+        std::lock_guard lock(_mutex);
+        if (owner.IsValid() && _state.currentWeapon == owner)
+            CoolLocked(_state, elapsed, params, threshold, now);
+        PublishTransitionLocked(__func__);
+        return MakeVisibleSnapshot(_state);
+    }
+
     void WeaponFaultController::AdvanceEnergyLocked(WeaponFaultSnapshot& state, float elapsed)
     {
         if (state.faultType != FaultType::EnergySystemFault) return;
@@ -305,16 +360,16 @@ namespace ConditionSystem
         if (state.energyFaultRemaining <= 0.0f) RestoreOverheatIfNeededLocked(state);
     }
 
-    WeaponFaultSnapshot WeaponFaultController::TickEnergyFault(float a_deltaSeconds, float cooldownRate, float recoveryThreshold)
+    WeaponFaultSnapshot WeaponFaultController::TickEnergyFault(float a_deltaSeconds,
+        const WeaponHeatConfig& config, float recoveryThreshold, HeatClock::time_point now)
     {
         std::lock_guard lock(_mutex);
         const float elapsed = std::max(0.0f, a_deltaSeconds);
-        const float cooling = elapsed * std::clamp(cooldownRate, 0.0f, 5.0f);
         AdvanceEnergyLocked(_state, elapsed);
         for (auto it = _inactive.begin(); it != _inactive.end();) {
             const auto oldFault = it->faultType;
             const bool hadHeat = it->weaponHeat > 0.0f;
-            if (hadHeat) SetHeatLocked(*it, it->weaponHeat - cooling, recoveryThreshold);
+            if (hadHeat) CoolLocked(*it, elapsed, config.For(it->currentWeapon.weaponFormID), recoveryThreshold, now);
             AdvanceEnergyLocked(*it, elapsed);
             if (oldFault != it->faultType || (hadHeat && it->weaponHeat == 0.0f))
                 Trace("background", *it);

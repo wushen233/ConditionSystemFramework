@@ -1,0 +1,13 @@
+{
+    "schemaVersion": 1,
+    "profiles": [
+        {"name":"Base", "formIDs":["Example.esp|001234"], "meshes":["Common"]},
+        {"name":"NoPlugin", "formIDs":["0x12001234"], "meshes":[]},
+        {"name":"RuntimeID", "formIDs":["Example.esp|12001234"], "meshes":[]},
+        {"name":"BadStart", "formIDs":["Example.esp|1234"], "meshes":[], "emissionStart":1},
+        {"name":"BadMesh", "formIDs":["Example.esp|1234"], "meshes":[""]},
+        {"name":"Custom", "priority":5, "formIDs":["Example.esp|0x1234", "Example.esl|ABC"],
+         "meshes":["Common"], "firstPersonMeshes":["Tube:1","Tube:1"], "thirdPersonMeshes":[],
+         "muzzleNodes":["CustomNode"], "emissionStart":0.2, "emissionScale":2, "lightScale":0, "hazeScale":0.5}
+    ]
+}

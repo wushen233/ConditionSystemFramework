@@ -1,4 +1,6 @@
 #include "pch.h"
+#include "BarrelHeat.h"
+#include "FusionSettings.h"
 #include "ConditionCore.h"
 #include "ConditionUI.h"
 #include "ClassificationManager.h"
@@ -259,7 +261,7 @@ namespace ConditionSystem
 
         const bool wasEnergyFault = IsCurrentWeaponEnergyFault();
         const auto snapshot = g_weaponFaultController.TickEnergyFault(deltaSeconds,
-            g_mcmSettings.overheatCooldownRate.load(), g_mcmSettings.overheatRecoveryThreshold.load());
+            *FusionSettings::HeatConfig(), g_mcmSettings.overheatRecoveryThreshold.load(), now);
         if (wasEnergyFault && !snapshot.IsEnergyFault()) {
             RE::SendHUDMessage::ShowHUDMessage("$CSF_EnergyRecovered", nullptr, true, true);
         }
@@ -517,6 +519,7 @@ namespace ConditionSystem
             ? GetProfileForWeapon(equipped.weapon, equipped.stack && equipped.stack->extra ? equipped.stack->extra.get() : nullptr)
             : WeaponProfile{};
         const bool managed = equipped.weapon && GetWeaponMechanism(equipped.weapon, equipped.ammo, &profile) == WeaponMechanism::Overheat;
+        FusionSettings::ObserveHeatWeapons(managed ? equipped.weapon : nullptr, nullptr);
         static std::uintptr_t lastLoggedWeapon = 0;
         static std::uint32_t lastLoggedAmmo = 0;
         static bool lastManaged = false;
@@ -556,20 +559,16 @@ namespace ConditionSystem
             return;
         }
 
-        const float coolRate = std::clamp(g_mcmSettings.overheatCooldownRate.load(), 0.0f, 5.0f);
         const auto before = GetWeaponFaultSnapshot();
-        const float heat = std::max(0.0f, before.weaponHeat - deltaSeconds * coolRate);
-        const auto snapshot = g_weaponFaultController.ApplyHeat(
-            currentIdentity,
-            heat,
-            g_mcmSettings.overheatRecoveryThreshold.load());
+        const auto snapshot = g_weaponFaultController.CoolActive(currentIdentity, deltaSeconds,
+            FusionSettings::HeatConfig()->For(currentIdentity.weaponFormID), g_mcmSettings.overheatRecoveryThreshold.load(), now);
 
         if (before.IsOverheated() && !snapshot.IsOverheated()) {
             RE::SendHUDMessage::ShowHUDMessage("$CSF_OverheatRecovered", nullptr, true, true);
         }
         // Keep an empty slot visible while an overheat-capable weapon is equipped.
         // This makes the feature discoverable and confirms that the weapon was classified correctly.
-        ConditionUI::UpdateHeat(heat, snapshot.IsOverheated(), true);
+        ConditionUI::UpdateHeat(snapshot.weaponHeat, snapshot.IsOverheated(), true);
     }
 
     void ProcessWeaponHeat(RE::Actor* a_actor, const RE::BGSInventoryItem::Stack* firedStack)
@@ -585,21 +584,15 @@ namespace ConditionSystem
         UpdateWeaponHeat(true);
         SetActiveWeaponInstance(currentIdentity);
         const auto before = GetWeaponFaultSnapshot();
-        const float currentHeat = std::clamp(before.weaponHeat, 0.0f, 1.0f);
-        const float baseHeatPerShot = std::clamp(g_mcmSettings.overheatHeatPerShot.load(), 0.0f, 1.0f);
-        // Diminishing returns make the last part of the heat bar less abrupt while
-        // still allowing sustained fire to reach the overheat threshold.
-        constexpr float kHeatDamping = 0.35f;
-        const float heatPerShot = baseHeatPerShot * (1.0f - currentHeat * kHeatDamping);
-        const float heat = std::clamp(currentHeat + heatPerShot, 0.0f, 1.0f);
-        const auto snapshot = g_weaponFaultController.ApplyHeat(
-            currentIdentity,
-            heat,
-            g_mcmSettings.overheatRecoveryThreshold.load());
-        // Preserve the logical overheat state while the weapon cools. The UI
-        // derives its visual phase from both this flag and the heat value, so
-        // passing false here would interrupt the red/yellow alert cycle.
-        ConditionUI::UpdateHeat(heat, snapshot.IsOverheated(), true);
+        const auto params = FusionSettings::HeatConfig()->For(currentIdentity.weaponFormID);
+        const auto snapshot = g_weaponFaultController.RecordShot(currentIdentity, false, params,
+            g_mcmSettings.overheatRecoveryThreshold.load(), HeatClock::now());
+        if (!snapshot.IsCurrentHeatOwner()) return;
+        if (g_mcmSettings.enableLogging.load())
+            REX::INFO("[CSF][HandHeat] hand={} form={:08X} before={:.4f} after={:.4f} shot={} rate={} delay={}",
+                0, currentIdentity.weaponFormID, before.weaponHeat, snapshot.weaponHeat,
+                params.perShot, params.cooldownRate, params.cooldownDelay);
+        ConditionUI::UpdateHeat(snapshot.weaponHeat, snapshot.IsOverheated(), true);
         if (!before.IsOverheated() && snapshot.IsOverheated()) {
             ConditionUI::UpdateHeat(1.0f, true, true);
             RE::SendHUDMessage::ShowHUDMessage("$CSF_Overheated", "WPNPistol10mmFireDry", true, true);
