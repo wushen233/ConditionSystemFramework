@@ -216,9 +216,9 @@ namespace OGSupport {
         if (a_f4se->RuntimeVersion() <= F4SE::RUNTIME_1_10_163) {
             memcpy(&RestoreLoadInterface, a_f4se, 48);
             (((F4SE::Impl::F4SEInterface*)(&RestoreLoadInterface))->GetSaveFolderName) = F4SEGetSaveFolderName;
-            F4SE::Init((const F4SE::LoadInterface*)(&RestoreLoadInterface));
+            a_f4se = reinterpret_cast<const F4SE::LoadInterface*>(&RestoreLoadInterface);
         }
-        else F4SE::Init(a_f4se);
+        F4SE::Init(a_f4se, F4SE::InitInfo{ .logRotate = 10 });
     }
 }
 
